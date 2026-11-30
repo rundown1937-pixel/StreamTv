@@ -2715,6 +2715,7 @@ fun VideoPlayerView(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.HighQuality,
@@ -2726,6 +2727,8 @@ fun VideoPlayerView(
                                 text = "Stream Quality & Resolution",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     },
@@ -2759,24 +2762,33 @@ fun VideoPlayerView(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
                                         Text(
                                             text = "Auto (Adaptive Resolution)",
                                             fontWeight = if (isAutoActive) FontWeight.Bold else FontWeight.SemiBold,
                                             color = if (isAutoActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                             fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                                         ) {
                                             Text(
                                                 text = "DEFAULT",
                                                 color = MaterialTheme.colorScheme.primary,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                             )
                                         }
                                     }
@@ -2830,12 +2842,19 @@ fun VideoPlayerView(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
                                                 Text(
                                                     text = track.label,
                                                     fontWeight = if (isTrackSelected) FontWeight.Bold else FontWeight.Normal,
                                                     color = if (isTrackSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                     fontSize = 14.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
                                                 )
                                                 if (isCurrentPlayingRes) {
                                                     Spacer(modifier = Modifier.width(6.dp))
@@ -2848,7 +2867,9 @@ fun VideoPlayerView(
                                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                                         )
                                                     }
                                                 }
