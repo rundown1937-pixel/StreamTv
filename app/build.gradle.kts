@@ -42,28 +42,22 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    ndk {
+      abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
+    }
   }
 
   @Suppress("UnstableApiUsage")
   androidResources {
     localeFilters += listOf(
-      "en", "es", "hi", "fr", "de", "ar", "pt", "ru", "zh", "ja", "ko", "tr", "it", "id", "bn", "ur",
-      "vi", "uk", "pl", "nl", "tl", "th", "pa", "ta", "te", "mr", "gu", "ml", "kn", "or", "as", "fa",
-      "he", "el", "sv", "da", "no", "fi", "cs", "hu", "ro", "ms", "sw", "am", "ha", "yo", "ig", "zu",
-      "af", "sr", "hr", "bs", "bg", "sk", "sl", "lt", "lv", "et", "is", "ga", "cy", "eu", "ca", "gl",
-      "sq", "mk", "hy", "ka", "az", "kk", "uz", "tk", "ky", "tg", "ps", "ku", "sd", "ne", "si", "my",
-      "km", "lo", "mn",
+      "en", "es", "hi", "fr", "de", "ar", "pt", "ru", "zh", "ja", "ko", "tr", "it", "id", "bn", "ur", "vi", "uk", "pl", "nl",
     )
   }
 
-  // Configure ABI splits to generate lightweight single-architecture APKs
-  // for arm64-v8a and armeabi-v7a as well as a single combined universal APK.
   splits {
     abi {
-      isEnable = true
-      reset()
-      include("arm64-v8a", "armeabi-v7a")
-      isUniversalApk = true
+      isEnable = false
     }
   }
 
