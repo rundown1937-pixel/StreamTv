@@ -57,13 +57,13 @@ android {
   }
 
   // Configure ABI splits to generate lightweight single-architecture APKs
-  // strictly for arm64-v8a and armeabi-v7a (excluding x86 and x86_64).
+  // for arm64-v8a and armeabi-v7a as well as a single combined universal APK.
   splits {
     abi {
       isEnable = true
       reset()
       include("arm64-v8a", "armeabi-v7a")
-      isUniversalApk = false
+      isUniversalApk = true
     }
   }
 
