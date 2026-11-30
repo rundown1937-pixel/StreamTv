@@ -42,10 +42,6 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-    ndk {
-      abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
-    }
   }
 
   @Suppress("UnstableApiUsage")
@@ -60,14 +56,14 @@ android {
     )
   }
 
-  // Configure ABI splits to generate smaller per-architecture APKs (e.g. arm64-v8a)
-  // as well as an optional universal APK.
+  // Configure ABI splits to generate lightweight single-architecture APKs
+  // strictly for arm64-v8a and armeabi-v7a (excluding x86 and x86_64).
   splits {
     abi {
       isEnable = true
       reset()
-      include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-      isUniversalApk = true
+      include("arm64-v8a", "armeabi-v7a")
+      isUniversalApk = false
     }
   }
 
@@ -113,8 +109,9 @@ android {
   }
   packaging {
     jniLibs {
-      // Android 16 KB page size alignment: store native libraries uncompressed and 16 KB page-aligned
-      useLegacyPackaging = false
+      useLegacyPackaging = true
+      excludes += "**/gdbserver"
+      excludes += "**/gdb.setup"
     }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -124,6 +121,8 @@ android {
       excludes += "/META-INF/*.kotlin_module"
       excludes += "/META-INF/*.version"
       excludes += "/META-INF/*.readme"
+      excludes += "/META-INF/*.proto"
+      excludes += "/*.proto"
       excludes += "DebugProbesKt.bin"
     }
   }
