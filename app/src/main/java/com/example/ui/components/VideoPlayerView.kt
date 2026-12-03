@@ -9,7 +9,6 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
-import android.os.Handler
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -17,9 +16,11 @@ import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
@@ -29,15 +30,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -111,6 +109,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -129,7 +128,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -138,35 +136,26 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.container.NalUnitUtil
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.ForwardingRenderer
-import androidx.media3.exoplayer.Renderer
-import androidx.media3.exoplayer.RendererCapabilities
-import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
-import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LiveGreen
 import com.example.ui.theme.LiveRed
@@ -205,9 +194,9 @@ private val networkConnectionErrorCodes = setOf(
 
 private val playerOkHttpClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(5, 2, TimeUnit.MINUTES))
         .followRedirects(followRedirects = true)
         .followSslRedirects(followProtocolRedirects = true)
         .retryOnConnectionFailure(retryOnConnectionFailure = true)
@@ -221,146 +210,16 @@ tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * Detects interlaced (1080i PAFF/MBAFF) or 10-bit High 10 H.264 streams from the SPS NAL unit.
- * Many Android OEM hardware MediaCodec decoders (e.g., MediaTek) produce heavy pixelation,
- * macroblocking, or combing artifacts on interlaced/10-bit H.264 without reporting an error.
+ * Hardware-first renderers factory with automatic platform software decoder fallback.
+ * Minimizes CPU, GPU, battery, and APK native library size while supporting all Android
+ * MediaCodec audio/video formats and outputting universal 16-bit PCM for LoudnessEnhancer.
  */
 @OptIn(UnstableApi::class)
-private fun isInterlacedOr10BitH264(format: Format): Boolean {
-    if (format.sampleMimeType != MimeTypes.VIDEO_H264) return false
-    for (data in format.initializationData) {
-        if (data.size < 6) continue
-        // Handle raw SPS NAL (without Annex-B start code)
-        if ((data[0].toInt() and 0x1F) == NalUnitUtil.H264_NAL_UNIT_TYPE_SPS) {
-            val sps = runCatching { NalUnitUtil.parseSpsNalUnit(data, 0, data.size) }.getOrNull()
-            if ((sps != null) && (!sps.frameMbsOnlyFlag || (sps.bitDepthLumaMinus8 > 0) || (sps.bitDepthChromaMinus8 > 0))) {
-                Log.i(
-                    "VideoPlayerView",
-                    "Detected H.264 interlaced=${!sps.frameMbsOnlyFlag} bitDepth=${8 + sps.bitDepthLumaMinus8} (${sps.width}x${sps.height}); routing to FFmpeg video decoder",
-                )
-                return true
-            }
-        }
-        // Scan for Annex-B start code (00 00 01 or 00 00 00 01) followed by SPS NAL (type 7)
-        var offset = 0
-        while (offset + 4 < data.size) {
-            val isStartCode3 = (data[offset] == 0.toByte()) && (data[offset + 1] == 0.toByte()) && (data[offset + 2] == 1.toByte())
-            val isStartCode4 = (offset + 5 < data.size) && (data[offset] == 0.toByte()) && (data[offset + 1] == 0.toByte()) && (data[offset + 2] == 0.toByte()) && (data[offset + 3] == 1.toByte())
-            if (isStartCode3 || isStartCode4) {
-                val nalStart = if (isStartCode4) offset + 4 else offset + 3
-                val nalType = data[nalStart].toInt() and 0x1F
-                if (nalType == NalUnitUtil.H264_NAL_UNIT_TYPE_SPS) {
-                    val sps = runCatching { NalUnitUtil.parseSpsNalUnit(data, nalStart, data.size) }.getOrNull()
-                    if ((sps != null) && (!sps.frameMbsOnlyFlag || (sps.bitDepthLumaMinus8 > 0) || (sps.bitDepthChromaMinus8 > 0))) {
-                        Log.i(
-                            "VideoPlayerView",
-                            "Detected H.264 interlaced=${!sps.frameMbsOnlyFlag} bitDepth=${8 + sps.bitDepthLumaMinus8} (${sps.width}x${sps.height}); routing to FFmpeg video decoder",
-                        )
-                        return true
-                    }
-                    break
-                }
-                offset = nalStart
-            } else {
-                offset++
-            }
-        }
-    }
-    return false
-}
-
-/**
- * Wraps hardware MediaCodecVideoRenderer so interlaced/10-bit H.264 streams cleanly fall through
- * to bundled multithreaded FfmpegVideoRenderer instead of pixelating on OEM hardware decoders.
- */
-@OptIn(UnstableApi::class)
-private class InterlacedSafeVideoRenderer(
-    private val delegate: Renderer,
-) : ForwardingRenderer(delegate) {
-    private val wrappedCapabilities = object : RendererCapabilities {
-        override fun getName(): String = delegate.capabilities.name
-        override fun getTrackType(): Int = delegate.capabilities.trackType
-        override fun supportsFormat(format: Format): Int {
-            val mime = format.sampleMimeType
-            if ((mime != null) && isInterlacedOr10BitH264(format) && FfmpegLibrary.isAvailable() && FfmpegLibrary.supportsFormat(mime)) {
-                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
-            }
-            return delegate.capabilities.supportsFormat(format)
-        }
-        override fun supportsMixedMimeTypeAdaptation(): Int =
-            delegate.capabilities.supportsMixedMimeTypeAdaptation()
-    }
-
-    override fun getCapabilities(): RendererCapabilities = wrappedCapabilities
-}
-
-/**
- * Universal codec renderers factory:
- * - Prefers FFmpeg software decoding for ALL internet/broadcast audio codecs (AAC, MP1/MP2/MP3, AC-3,
- *   E-AC-3, E-AC-3 JOC, DTS, DTS-HD, TrueHD, Opus, Vorbis, FLAC, ALAC, AMR, PCM). Prevents silent or
- *   broken OEM hardware audio decoders and passthrough dropouts. Retains platform MediaCodec audio decoders
- *   as automatic fallback.
- * - Uses GPU hardware decoding first for progressive video (H.264, H.265/HEVC, VP8, VP9, AV1,
- *   MPEG-2/4, H.263). Automatically routes interlaced/10-bit H.264 to multithreaded FFmpeg to
- *   prevent OEM hardware pixelation, and provides full FFmpeg + AV1 decoder fallback for all codecs.
- * - Outputs universal 16-bit PCM compatible with every speaker, Bluetooth device, and LoudnessEnhancer.
- */
-@OptIn(UnstableApi::class)
-private class UniversalRenderersFactory(context: Context) : NextRenderersFactory(context) {
+private class UniversalRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
         setEnableDecoderFallback(true)
         setAllowedVideoJoiningTimeMs(5000)
-    }
-
-    override fun buildAudioRenderers(
-        context: Context,
-        extensionRendererMode: Int,
-        mediaCodecSelector: MediaCodecSelector,
-        enableDecoderFallback: Boolean,
-        audioSink: AudioSink,
-        eventHandler: Handler,
-        eventListener: AudioRendererEventListener,
-        out: ArrayList<Renderer>,
-    ) {
-        super.buildAudioRenderers(
-            context,
-            EXTENSION_RENDERER_MODE_PREFER,
-            mediaCodecSelector,
-            true,
-            audioSink,
-            eventHandler,
-            eventListener,
-            out,
-        )
-    }
-
-    override fun buildVideoRenderers(
-        context: Context,
-        extensionRendererMode: Int,
-        mediaCodecSelector: MediaCodecSelector,
-        enableDecoderFallback: Boolean,
-        eventHandler: Handler,
-        eventListener: VideoRendererEventListener,
-        allowedVideoJoiningTimeMs: Long,
-        out: ArrayList<Renderer>,
-    ) {
-        val startIndex = out.size
-        super.buildVideoRenderers(
-            context,
-            EXTENSION_RENDERER_MODE_ON,
-            mediaCodecSelector,
-            true,
-            eventHandler,
-            eventListener,
-            allowedVideoJoiningTimeMs,
-            out,
-        )
-        for (i in startIndex until out.size) {
-            if (out[i] is MediaCodecVideoRenderer) {
-                out[i] = InterlacedSafeVideoRenderer(out[i])
-            }
-        }
     }
 
     override fun buildAudioSink(
@@ -531,14 +390,17 @@ fun VideoPlayerView(
     var controlsInteractionTick by remember { mutableIntStateOf(0) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var retryTrigger by remember { mutableIntStateOf(0) }
-    var streamFallbackMode by remember(streamUrl) { mutableIntStateOf(0) }
+    // Keep per-stream mutable states in stable remember {} holders (NOT remember(streamUrl)) so
+    // long-lived ExoPlayer listeners and pointerInput gesture handlers never write to orphaned states
+    // after channel switches; reset them explicitly in LaunchedEffect(streamUrl) below.
+    var streamFallbackMode by remember { mutableIntStateOf(0) }
     val savedVodPositionState = rememberSaveable(streamUrl) { mutableLongStateOf(0L) }
     var savedVodPositionMs by savedVodPositionState
     val isVodFile = remember(streamUrl) { isVodFileStream(streamUrl) }
 
-    var isSeekableStream by remember(streamUrl) { mutableStateOf(value = isVodFile) }
-    var currentPositionMs by remember(streamUrl) { mutableLongStateOf(0L) }
-    var durationMs by remember(streamUrl) { mutableLongStateOf(0L) }
+    var isSeekableStream by remember { mutableStateOf(value = isVodFile) }
+    var currentPositionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
     var isUserScrubbing by remember { mutableStateOf(value = false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
 
@@ -552,6 +414,7 @@ fun VideoPlayerView(
     val currentOnToggleMute by rememberUpdatedState(onToggleMute)
     val currentOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val currentOnToggleSubtitles by rememberUpdatedState(onToggleSubtitles)
+    val currentOnPlaybackStatusChanged by rememberUpdatedState(onPlaybackStatusChanged)
 
     var showAspectRatioDialog by remember { mutableStateOf(value = false) }
     var showQualityDialog by remember { mutableStateOf(value = false) }
@@ -565,16 +428,29 @@ fun VideoPlayerView(
     var volumeHudPercentage by remember { mutableStateOf<Int?>(null) }
     var brightnessHudPercentage by remember { mutableStateOf<Int?>(null) }
     var zoomHudPercentage by remember { mutableStateOf<Int?>(null) }
-    var dragStartX by remember { mutableFloatStateOf(0f) }
-    var accumulatedVolumeDrag by remember { mutableFloatStateOf(0f) }
-    var accumulatedBrightnessDrag by remember { mutableFloatStateOf(0f) }
 
-    var videoZoomScale by remember(streamUrl) { mutableFloatStateOf(1f) }
-    var videoPanOffset by remember(streamUrl) { mutableStateOf(Offset.Zero) }
-    var availableAudioTracks by remember(streamUrl) { mutableStateOf<List<PlayerAudioTrackOption>>(emptyList()) }
-    var availableVideoTracks by remember(streamUrl) { mutableStateOf<List<PlayerVideoTrackOption>>(emptyList()) }
-    var selectedVideoTrackOverride by remember(streamUrl) { mutableStateOf<PlayerVideoTrackOption?>(null) }
-    var activeVideoHeight by remember(streamUrl) { mutableIntStateOf(0) }
+    var videoZoomScale by remember { mutableFloatStateOf(1f) }
+    var videoPanOffset by remember { mutableStateOf(Offset.Zero) }
+    var availableAudioTracks by remember { mutableStateOf<List<PlayerAudioTrackOption>>(emptyList()) }
+    var availableVideoTracks by remember { mutableStateOf<List<PlayerVideoTrackOption>>(emptyList()) }
+    var selectedVideoTrackOverride by remember { mutableStateOf<PlayerVideoTrackOption?>(null) }
+    var activeVideoHeight by remember { mutableIntStateOf(0) }
+
+    // Reset per-channel playback, zoom, and track states cleanly on every channel switch
+    LaunchedEffect(streamUrl) {
+        streamFallbackMode = 0
+        isSeekableStream = isVodFile
+        currentPositionMs = 0L
+        durationMs = 0L
+        isUserScrubbing = false
+        scrubPositionMs = 0f
+        videoZoomScale = 1f
+        videoPanOffset = Offset.Zero
+        availableAudioTracks = emptyList()
+        availableVideoTracks = emptyList()
+        selectedVideoTrackOverride = null
+        activeVideoHeight = 0
+    }
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val maxVolume = remember { (audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1) }
@@ -648,7 +524,7 @@ fun VideoPlayerView(
     }
 
     val appContext = context.applicationContext
-    val (_, inlineHeaders) = remember(streamUrl) { parsePipeUrl(streamUrl ?: "") }
+    val inlineHeaders = remember(streamUrl) { parsePipeUrl(streamUrl ?: "").second }
 
     // Universal media source factories: disables HLS chunkless preparation so multiplexed IPTV audio tracks are always discovered
     val mediaSourceFactories = remember(appContext, httpUserAgent, httpReferrer, inlineHeaders) {
@@ -669,11 +545,11 @@ fun VideoPlayerView(
         if (!effectiveReferrer.isNullOrBlank()) {
             defaultHeaders["Referer"] = effectiveReferrer
         }
-        for ((k, v) in inlineHeaders) {
-            if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Referer", ignoreCase = true)) {
-                defaultHeaders[k] = v
-            }
-        }
+        defaultHeaders.putAll(
+            inlineHeaders.filterKeys { key ->
+                !key.equals("User-Agent", ignoreCase = true) && !key.equals("Referer", ignoreCase = true)
+            },
+        )
         okHttpDataSourceFactory.setDefaultRequestProperties(defaultHeaders)
 
         val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
@@ -701,18 +577,19 @@ fun VideoPlayerView(
     // Configure resilient ExoPlayer with UniversalRenderersFactory (all internet audio/video codecs + FFmpeg audio priority)
     val exoPlayer = remember(appContext, mediaSourceFactories) {
         val renderersFactory = UniversalRenderersFactory(appContext)
-        val (defaultMediaSourceFactory, _) = mediaSourceFactories
+        val defaultMediaSourceFactory = mediaSourceFactories.first
 
-        // Generous multi-segment buffer for live IPTV HLS/DASH/TS streams to eliminate constant rebuffering
+        // Balanced low-RAM buffer for live IPTV HLS/DASH/TS streams (fast channel zapping & capped memory)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 2_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 5_000,
+                /* minBufferMs = */ 8_000,
+                /* maxBufferMs = */ 20_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
             )
-            .setBackBuffer(/* backBufferDurationMs = */ 10_000, /* retainBackBufferFromKeyframe = */ true)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(/* backBufferDurationMs = */ 3_000, /* retainBackBufferFromKeyframe = */ true)
+            .setTargetBufferBytes(12 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         // Network-aware bandwidth meter with high initial estimate (25 Mbps) so Auto ABR opens HD/FHD streams immediately
@@ -863,7 +740,7 @@ fun VideoPlayerView(
                     isSeekableStream = currentIsVodFile || (exoPlayer.isCurrentMediaItemSeekable && !exoPlayer.isCurrentMediaItemLive)
                     val dur = exoPlayer.duration
                     durationMs = if (dur > 0L) dur else 0L
-                    onPlaybackStatusChanged?.invoke(true)
+                    currentOnPlaybackStatusChanged?.invoke(true)
 
                     val freshVideoTracks = extractVideoTracks(exoPlayer)
                     if (freshVideoTracks.isNotEmpty()) {
@@ -881,6 +758,12 @@ fun VideoPlayerView(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height > 0) {
                     activeVideoHeight = videoSize.height
+                    if (availableVideoTracks.isEmpty()) {
+                        val freshTracks = extractVideoTracks(exoPlayer)
+                        if (freshTracks.isNotEmpty()) {
+                            availableVideoTracks = freshTracks
+                        }
+                    }
                 }
             }
 
@@ -939,7 +822,9 @@ fun VideoPlayerView(
 
                 // Auto-recovery: if the stream has a supported audio track but none was selected, force-select it
                 if (!anySelected) {
-                    firstSupported?.let { (group, idx) ->
+                    firstSupported?.let { trackPair ->
+                        val group = trackPair.first
+                        val idx = trackPair.second
                         Log.i("VideoPlayerView", "Auto-selecting supported audio track[$idx] for stream: $currentStreamUrl")
                         runCatching {
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
@@ -982,7 +867,7 @@ fun VideoPlayerView(
                     }
                 }
 
-                onPlaybackStatusChanged?.invoke(false)
+                currentOnPlaybackStatusChanged?.invoke(false)
                 playbackError = when (error.errorCode) {
                     in networkConnectionErrorCodes -> "Network connection timeout"
                     PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Broadcaster returned HTTP error"
@@ -1035,15 +920,21 @@ fun VideoPlayerView(
             isBuffering = true
             playbackError = null
             try {
-                val (defaultMediaSourceFactory, hlsMediaSourceFactory) = mediaSourceFactories
+                // Clear stale per-channel video/audio track overrides before loading the new channel
+                runCatching {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .build()
+                }
                 val mediaItem = createUniversalMediaItem(streamUrl, fallbackMode = streamFallbackMode)
                 val isHlsMime = mediaItem.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 ||
                     streamUrl.contains(".m3u8", ignoreCase = true) ||
                     streamUrl.contains("hls", ignoreCase = true)
                 val mediaSource = if (isHlsMime) {
-                    hlsMediaSourceFactory.createMediaSource(mediaItem)
+                    mediaSourceFactories.second.createMediaSource(mediaItem)
                 } else {
-                    defaultMediaSourceFactory.createMediaSource(mediaItem)
+                    mediaSourceFactories.first.createMediaSource(mediaItem)
                 }
                 if (isVodFile) {
                     exoPlayer.setMediaSource(mediaSource, savedVodPositionMs)
@@ -1058,14 +949,14 @@ fun VideoPlayerView(
             } catch (e: Exception) {
                 playbackError = e.localizedMessage ?: "Failed to initialize stream"
                 isBuffering = false
-                onPlaybackStatusChanged?.invoke(false)
+                currentOnPlaybackStatusChanged?.invoke(false)
             }
         } else {
             exoPlayer.stop()
             playbackError = if (streamUrl == null) null else "Channel stream URL is empty or unavailable"
             isBuffering = false
             if (streamUrl != null) {
-                onPlaybackStatusChanged?.invoke(false)
+                currentOnPlaybackStatusChanged?.invoke(false)
             }
         }
     }
@@ -1086,7 +977,7 @@ fun VideoPlayerView(
     }
 
     // Apply Video Quality, Manual Stream Resolution Override, and Reliable Audio Preferences to ExoPlayer
-    LaunchedEffect(exoPlayer, playbackQuality, selectedVideoTrackOverride, subtitlesEnabled) {
+    LaunchedEffect(exoPlayer, streamUrl, playbackQuality, selectedVideoTrackOverride, subtitlesEnabled) {
         val currentParams = (exoPlayer.trackSelectionParameters as? DefaultTrackSelector.Parameters)
             ?: DefaultTrackSelector.Parameters.DEFAULT
 
@@ -1207,9 +1098,9 @@ fun VideoPlayerView(
 
     MyApplicationTheme(themeMode = AppThemeMode.DARK) {
         val playerSafeInsets = if (isFullscreen) {
-            WindowInsets.displayCutout
+            com.example.ui.util.liveDisplayCutoutInsets()
         } else {
-            WindowInsets.safeDrawing
+            com.example.ui.util.liveSystemBarsAndCutoutInsets()
         }
 
         Box(
@@ -1222,6 +1113,43 @@ fun VideoPlayerView(
                     },
                 )
                 .background(Color.Black)
+                .pointerInput(isScreenLocked, isPipMode) {
+                    if (!isScreenLocked && !isPipMode) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            var wasPinching = false
+                            do {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    wasPinching = true
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    if (abs(zoomChange - 1f) > 0.001f || panChange != Offset.Zero) {
+                                        val newScale = (videoZoomScale * zoomChange).coerceIn(1.0f, 4.0f)
+                                        val snappedScale = if (newScale <= 1.02f) 1.0f else newScale
+                                        videoZoomScale = snappedScale
+                                        if (snappedScale <= 1.0f) {
+                                            videoPanOffset = Offset.Zero
+                                        } else {
+                                            val maxPanX = (size.width.toFloat() * (snappedScale - 1f)) / 2f
+                                            val maxPanY = (size.height.toFloat() * (snappedScale - 1f)) / 2f
+                                            videoPanOffset = Offset(
+                                                x = (videoPanOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                                y = (videoPanOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY),
+                                            )
+                                        }
+                                        zoomHudPercentage = (snappedScale * 100f).roundToInt()
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (wasPinching) {
+                                    // Consume trailing lift-off pointer events so releasing fingers doesn't trigger a button click
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
+                }
                 .testTag("video_player_container"),
         ) {
             // 1. Video / Casting / Audio-Only Surface
@@ -1354,98 +1282,112 @@ fun VideoPlayerView(
                 }
             }
 
-            // 2. Single Unified Touch / Gesture Surface (two-finger pinch-to-zoom + brightness/volume/tap/double-tap)
+            // 2. Unified Touch / Gesture Surface:
+            //    - Two-finger pinch-to-zoom & pan (always takes priority, never conflicts with vertical drags)
+            //    - Single-finger pan while zoomed in (> 1.01x)
+            //    - Single-finger vertical drag at 1.0x (left 35% brightness, right 35% volume)
+            //    - Tap to toggle controls, double-tap to play/pause or seek
             if (!isPipMode) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(isScreenLocked) {
-                            if (!isScreenLocked) {
-                                detectTransformGestures(panZoomLock = false) { _, pan, zoom, _ ->
-                                    if (abs(zoom - 1f) > 0.001f || (videoZoomScale > 1f && pan != Offset.Zero)) {
-                                        val newScale = (videoZoomScale * zoom).coerceIn(1.0f, 4.0f)
-                                        val snappedScale = if (newScale <= 1.02f) 1.0f else newScale
-                                        videoZoomScale = snappedScale
-                                        if (snappedScale <= 1.0f) {
-                                            videoPanOffset = Offset.Zero
-                                        } else {
-                                            val containerWidth = size.width.toFloat()
-                                            val containerHeight = size.height.toFloat()
-                                            val maxPanX = (containerWidth * (snappedScale - 1f)) / 2f
-                                            val maxPanY = (containerHeight * (snappedScale - 1f)) / 2f
-                                            videoPanOffset = Offset(
-                                                x = (videoPanOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                                y = (videoPanOffset.y + pan.y).coerceIn(-maxPanY, maxPanY),
-                                            )
-                                        }
-                                        zoomHudPercentage = (snappedScale * 100f).roundToInt()
-                                    }
-                                }
-                            }
-                        }
                         .pointerInput(isScreenLocked, maxVolume) {
                             if (!isScreenLocked) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { offset ->
-                                        dragStartX = offset.x
-                                        accumulatedVolumeDrag = 0f
-                                        accumulatedBrightnessDrag = 0f
-                                    },
-                                    onDragEnd = {
-                                        accumulatedVolumeDrag = 0f
-                                        accumulatedBrightnessDrag = 0f
-                                    },
-                                    onDragCancel = {
-                                        accumulatedVolumeDrag = 0f
-                                        accumulatedBrightnessDrag = 0f
-                                    },
-                                ) { change, dragAmount ->
-                                    if (change.isConsumed) return@detectVerticalDragGestures
-                                    val viewWidth = size.width
-                                    val viewHeight = size.height.coerceAtLeast(300)
-                                    if (viewWidth > 0) {
-                                        if (dragStartX < (viewWidth * 0.35f)) {
-                                            // Left 35%: Smooth Brightness control
-                                            accumulatedBrightnessDrag += dragAmount
-                                            val threshold = (viewHeight * 0.025f).coerceAtLeast(16f)
-                                            if (abs(accumulatedBrightnessDrag) >= threshold) {
-                                                activity?.let { act ->
-                                                    val current = act.window.attributes.screenBrightness.let {
-                                                        if (it < 0f) 0.5f else it
-                                                    }
-                                                    val brightnessDelta = -accumulatedBrightnessDrag / (viewHeight * 0.65f)
-                                                    val newBrightness = (current + brightnessDelta).coerceIn(0.05f, 1.0f)
-                                                    val lp = act.window.attributes
-                                                    lp.screenBrightness = newBrightness
-                                                    runCatching { act.window.attributes = lp }
-                                                    brightnessHudPercentage = (newBrightness * 100).toInt()
+                                val touchSlop = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                    val startX = firstDown.position.x
+                                    var wasMultiTouch = false
+                                    var isDraggingVertical = false
+                                    var isPanningZoomed = false
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+                                    var accBrightnessDrag = 0f
+                                    var accVolumeDrag = 0f
+
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedChanges = event.changes.filter { it.pressed }
+                                        val pressedCount = pressedChanges.size
+
+                                        if (pressedCount >= 2) {
+                                            // Handled at root video_player_container via PointerEventPass.Initial
+                                            wasMultiTouch = true
+                                            isDraggingVertical = false
+                                        } else if (pressedCount == 1 && !wasMultiTouch) {
+                                            val change = pressedChanges.first()
+                                            val delta = change.position - change.previousPosition
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+
+                                            if (videoZoomScale > 1.01f) {
+                                                if (!isPanningZoomed && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                                                    isPanningZoomed = true
                                                 }
-                                                accumulatedBrightnessDrag = 0f
-                                            }
-                                        } else if (dragStartX > (viewWidth * 0.65f)) {
-                                            // Right 35%: Smooth, height-normalized Volume control
-                                            accumulatedVolumeDrag += dragAmount
-                                            val stepPixels = ((viewHeight * 0.55f) / maxVolume.toFloat()).coerceAtLeast(28f)
-                                            if (abs(accumulatedVolumeDrag) >= stepPixels) {
-                                                val steps = (accumulatedVolumeDrag / stepPixels).toInt()
-                                                if (steps != 0) {
-                                                    val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: systemVolume
-                                                    val delta = -steps
-                                                    val newVol = (curVol + delta).coerceIn(0, maxVolume)
-                                                    if ((delta > 0) && currentIsMuted) {
-                                                        currentOnToggleMute?.invoke()
-                                                        currentExoPlayer.volume = 1f
+                                                if (isPanningZoomed && delta != Offset.Zero) {
+                                                    val maxPanX = (size.width.toFloat() * (videoZoomScale - 1f)) / 2f
+                                                    val maxPanY = (size.height.toFloat() * (videoZoomScale - 1f)) / 2f
+                                                    videoPanOffset = Offset(
+                                                        x = (videoPanOffset.x + delta.x).coerceIn(-maxPanX, maxPanX),
+                                                        y = (videoPanOffset.y + delta.y).coerceIn(-maxPanY, maxPanY),
+                                                    )
+                                                    change.consume()
+                                                }
+                                            } else {
+                                                if (!isDraggingVertical && abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                                    isDraggingVertical = true
+                                                }
+                                                if (isDraggingVertical && delta.y != 0f) {
+                                                    change.consume()
+                                                    val viewWidth = size.width
+                                                    val viewHeight = size.height.coerceAtLeast(300)
+                                                    if (viewWidth > 0) {
+                                                        if (startX < (viewWidth * 0.35f)) {
+                                                            // Left 35%: Smooth Brightness control
+                                                            accBrightnessDrag += delta.y
+                                                            val threshold = (viewHeight * 0.025f).coerceAtLeast(16f)
+                                                            if (abs(accBrightnessDrag) >= threshold) {
+                                                                activity?.let { act ->
+                                                                    val current = act.window.attributes.screenBrightness.let {
+                                                                        if (it < 0f) 0.5f else it
+                                                                    }
+                                                                    val brightnessDelta = -accBrightnessDrag / (viewHeight * 0.65f)
+                                                                    val newBrightness = (current + brightnessDelta).coerceIn(0.05f, 1.0f)
+                                                                    val lp = act.window.attributes
+                                                                    lp.screenBrightness = newBrightness
+                                                                    runCatching { act.window.attributes = lp }
+                                                                    brightnessHudPercentage = (newBrightness * 100).toInt()
+                                                                }
+                                                                accBrightnessDrag = 0f
+                                                            }
+                                                        } else if (startX > (viewWidth * 0.65f)) {
+                                                            // Right 35%: Smooth, height-normalized Volume control
+                                                            accVolumeDrag += delta.y
+                                                            val stepPixels = ((viewHeight * 0.55f) / maxVolume.toFloat()).coerceAtLeast(28f)
+                                                            if (abs(accVolumeDrag) >= stepPixels) {
+                                                                val steps = (accVolumeDrag / stepPixels).toInt()
+                                                                if (steps != 0) {
+                                                                    val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: systemVolume
+                                                                    val volDelta = -steps
+                                                                    val newVol = (curVol + volDelta).coerceIn(0, maxVolume)
+                                                                    if ((volDelta > 0) && currentIsMuted) {
+                                                                        currentOnToggleMute?.invoke()
+                                                                        currentExoPlayer.volume = 1f
+                                                                    }
+                                                                    applySystemVolume(newVol, showHud = true)
+                                                                    accVolumeDrag %= stepPixels
+                                                                }
+                                                            }
+                                                        }
                                                     }
-                                                    applySystemVolume(newVol, showHud = true)
-                                                    accumulatedVolumeDrag %= stepPixels
                                                 }
                                             }
                                         }
-                                    }
+                                    } while (event.changes.any { it.pressed })
                                 }
                             }
                         }
-                        .pointerInput(isScreenLocked, isSeekableStream) {
+                        .pointerInput(isScreenLocked) {
                             detectTapGestures(
                                 onDoubleTap = { offset ->
                                     if (!isScreenLocked) {
@@ -1807,7 +1749,7 @@ fun VideoPlayerView(
 
                     // Center Transport Row (Clean & Contextual: Prev, [Seek -10s if seekable], Play/Pause, [Seek +10s if seekable], Next)
                     val centerSpacing = if (isNarrowPortrait) 14.dp else 22.dp
-                    val sideBtnSize = if (isNarrowPortrait) 44.dp else 50.dp
+                    val sideBtnSize = if (isNarrowPortrait) 48.dp else 50.dp
                     val playBtnSize = if (isNarrowPortrait) 58.dp else 66.dp
 
                     Row(
@@ -1944,7 +1886,7 @@ fun VideoPlayerView(
                     }
 
                     // Bottom Bar: Live/Seek Bar + Clear Audio & Video Tools
-                    val bottomIconSize = if (isNarrowPortrait) 40.dp else 46.dp
+                    val bottomIconSize = 48.dp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2110,7 +2052,7 @@ fun VideoPlayerView(
                                 IconButton(
                                     onClick = { handleMuteToggle() },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(48.dp)
                                         .testTag("player_mute_button"),
                                 ) {
                                     Icon(
@@ -2702,11 +2644,14 @@ fun VideoPlayerView(
 
             // 11. Quality & Bitrate Picker Dialog (Adaptive Modes + Live Stream Resolutions)
             if (showQualityDialog) {
-                LaunchedEffect(exoPlayer) {
+                LaunchedEffect(exoPlayer, streamUrl) {
                     val freshVideoTracks = extractVideoTracks(exoPlayer)
                     if (freshVideoTracks.isNotEmpty()) {
                         availableVideoTracks = freshVideoTracks
                     }
+                }
+                val liveVideoTracks = remember(availableVideoTracks, streamUrl, showQualityDialog) {
+                    availableVideoTracks.ifEmpty { extractVideoTracks(exoPlayer) }
                 }
                 val currentPlayingHeight = exoPlayer.videoFormat?.height?.takeIf { it > 0 } ?: activeVideoHeight
                 AlertDialog(
@@ -2802,7 +2747,7 @@ fun VideoPlayerView(
                             }
 
                             // Section 2: All Available Stream Resolutions (2160p, 1080p, 720p, 480p, 360p, 240p, 144p)
-                            if (availableVideoTracks.isNotEmpty()) {
+                            if (liveVideoTracks.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = "AVAILABLE RESOLUTIONS",
@@ -2812,7 +2757,7 @@ fun VideoPlayerView(
                                     letterSpacing = 0.5.sp,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
-                                availableVideoTracks.forEach { track ->
+                                liveVideoTracks.forEach { track ->
                                     val isTrackSelected = (selectedVideoTrackOverride?.height == track.height) &&
                                         (selectedVideoTrackOverride?.bitrate == track.bitrate)
                                     val isCurrentPlayingRes = isAutoActive && (currentPlayingHeight > 0) && (track.height == currentPlayingHeight)
@@ -2969,7 +2914,9 @@ fun VideoPlayerView(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            timerOptions.forEach { (mins, label) ->
+                            timerOptions.forEach { option ->
+                                val mins = option.first
+                                val label = option.second
                                 val isSelected = if (mins == 0) {
                                     sleepTimerMinutes == null
                                 } else {
@@ -3244,7 +3191,7 @@ private fun parsePipeUrl(rawUrl: String): Pair<String, Map<String, String>> {
 
 private fun isVodFileStream(url: String?): Boolean {
     val safeUrl = url ?: return false
-    val (cleanUrl, _) = parsePipeUrl(safeUrl)
+    val cleanUrl = parsePipeUrl(safeUrl).first
     val path = runCatching { cleanUrl.toUri().path?.lowercase() }.getOrNull() ?: return false
     return path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".webm") ||
         path.endsWith(".mov") || path.endsWith(".avi") || path.endsWith(".m4v")
@@ -3253,7 +3200,7 @@ private fun isVodFileStream(url: String?): Boolean {
 @OptIn(UnstableApi::class)
 private fun createUniversalMediaItem(url: String, fallbackMode: Int = 0): MediaItem {
     val rawCleanUrl = url.trim()
-    val (streamUrlPart, _) = parsePipeUrl(rawCleanUrl)
+    val streamUrlPart = parsePipeUrl(rawCleanUrl).first
     val safeStreamUrl = streamUrlPart.replace(" ", "%20")
 
     val uri = runCatching {

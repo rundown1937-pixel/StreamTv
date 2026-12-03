@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Crisp Material Light Theme Base -->
-    <style name="Theme.MyApplication" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">false</item>
-        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="p">shortEdges</item>
-    </style>
+<resources>
+    <!-- Edge-to-edge Material theme; system bar appearance and cutouts are configured via ComponentActivity.enableEdgeToEdge() -->
+    <style name="Theme.MyApplication" parent="android:Theme.Material.NoActionBar" />
 </resources>

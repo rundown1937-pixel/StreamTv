@@ -69,6 +69,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,12 +111,20 @@ fun SettingsScreen(
     val currentAppTheme by viewModel.appThemeMode.collectAsState()
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsState()
 
-    val (cardBg, cardBorder, socketBg, socketBorder, buttonBg) = LocalAppThemeColors.current
+    val appColors = LocalAppThemeColors.current
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
+    val buttonBg = appColors.buttonBackground
 
     var showLanguageCardsDialog by remember { mutableStateOf(value = false) }
 
-    val sdf = SimpleDateFormat("MMM d • h:mm a", LocalLocale.current.platformLocale)
-    val lastSyncStr = if (lastSyncTimestamp > 0) sdf.format(Date(lastSyncTimestamp)) else "Just now"
+    val platformLocale = LocalLocale.current.platformLocale
+    val sdf = remember(platformLocale) { SimpleDateFormat("MMM d • h:mm a", platformLocale) }
+    val lastSyncStr = remember(lastSyncTimestamp, sdf) {
+        if (lastSyncTimestamp > 0) sdf.format(Date(lastSyncTimestamp)) else "Just now"
+    }
 
     // Card 1: Appearance & Language
     val appearanceCard: @Composable () -> Unit = {
@@ -152,7 +162,7 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
+                                .height(48.dp)
                                 .selectable(
                                     selected = isSelected,
                                     role = Role.RadioButton,
@@ -946,6 +956,7 @@ private fun SettingsCardHeader(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
             if (subtitle != null) {
                 Text(

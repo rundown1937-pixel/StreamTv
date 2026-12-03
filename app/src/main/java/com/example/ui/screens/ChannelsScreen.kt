@@ -90,7 +90,11 @@ fun ChannelsScreen(
     val hasActiveFilters = (selectedGenre != ChannelGenre.ALL.displayName) || (advancedFilterCount > 0) || searchQuery.isNotBlank()
     var showFiltersPanel by rememberSaveable { mutableStateOf(value = false) }
 
-    val (cardBg, cardBorder, socketBg, socketBorder) = LocalAppThemeColors.current
+    val appColors = LocalAppThemeColors.current
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
 
     BoxWithConstraints(
         modifier = modifier

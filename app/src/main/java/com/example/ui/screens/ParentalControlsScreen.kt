@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,9 +82,9 @@ fun ParentalControlsScreen(
             allChannels.take(25)
         } else {
             allChannels.asSequence()
-                .filter { (_, name, _, _, genre) ->
-                    name.contains(channelSearchQuery, ignoreCase = true) ||
-                        genre.contains(channelSearchQuery, ignoreCase = true)
+                .filter { channel ->
+                    channel.name.contains(channelSearchQuery, ignoreCase = true) ||
+                        channel.genre.contains(channelSearchQuery, ignoreCase = true)
                 }
                 .take(30)
                 .toList()
@@ -136,6 +138,7 @@ fun ParentalControlsScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { heading() },
                             )
                             Text(
                                 text = "Current PIN: •••• (${parentalPin.length} digits)",
@@ -287,9 +290,9 @@ fun ParentalControlsScreen(
             }
         }
 
-        items(activityLogs.take(20)) { (_, profileName, action, _, timestamp) ->
+        items(activityLogs.take(20)) { log ->
             val sdf = SimpleDateFormat("MMM d, HH:mm", LocalLocale.current.platformLocale)
-            val dateStr = sdf.format(Date(timestamp))
+            val dateStr = sdf.format(Date(log.timestamp))
 
             Card(
                 shape = RoundedCornerShape(8.dp),
@@ -314,13 +317,13 @@ fun ParentalControlsScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = action,
+                            text = log.action,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Profile: $profileName • $dateStr",
+                            text = "Profile: ${log.profileName} • $dateStr",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,

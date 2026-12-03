@@ -63,7 +63,11 @@ fun ProfilesScreen(
 ) {
     val profiles by viewModel.profileRepo.profiles.collectAsState()
     val activeProfile by viewModel.profileRepo.activeProfile.collectAsState()
-    val (cardBg, cardBorder, socketBg, socketBorder) = LocalAppThemeColors.current
+    val appColors = LocalAppThemeColors.current
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
 
     LazyColumn(
         modifier = modifier

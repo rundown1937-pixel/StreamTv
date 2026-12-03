@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,7 +93,13 @@ fun HomeScreen(
     val hasActiveFilters = (selectedGenre != ChannelGenre.ALL.displayName) || (advancedFilterCount > 0) || searchQuery.isNotBlank()
     var showFiltersPanel by rememberSaveable { mutableStateOf(value = false) }
 
-    val (cardBg, cardBorder, socketBg, socketBorder, _, _, statusLiveText, statusOfflineText) = LocalAppThemeColors.current
+    val appColors = LocalAppThemeColors.current
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
+    val statusLiveText = appColors.statusLiveText
+    val statusOfflineText = appColors.statusOfflineText
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isCompactWidth = maxWidth < 400.dp
@@ -531,6 +539,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
 
@@ -577,6 +586,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
 
@@ -614,7 +624,8 @@ fun HomeScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { heading() },
                 )
             }
 

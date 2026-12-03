@@ -10,19 +10,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import com.example.ui.util.livePortraitBottomInsets
+import com.example.ui.util.livePortraitTopInsets
+import com.example.ui.util.liveSystemBarsAndCutoutInsets
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
@@ -46,7 +44,6 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -245,7 +242,7 @@ fun MainNavigationScreen(
                     )
                 }
         } else {
-            val actionButtonSize = if (isCompactPortrait) 42.dp else 48.dp
+            val actionButtonSize = 48.dp
             val topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 // Full Screen Search Button
                 IconButton(
@@ -345,7 +342,7 @@ fun MainNavigationScreen(
 
             if (isWideScreen) {
                 // Wide Screen / Landscape: Full-height Navigation Rail on left, content Scaffold on right
-                val landscapeSafeInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                val landscapeSafeInsets = liveSystemBarsAndCutoutInsets()
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -453,17 +450,26 @@ fun MainNavigationScreen(
                         }
                     }
 
-                    Scaffold(
-                        modifier = Modifier.weight(1f),
-                        contentWindowInsets = landscapeSafeInsets.only(
-                            WindowInsetsSides.End + WindowInsetsSides.Bottom,
-                        ),
-                        topBar = {
+                    val hasMiniPlayer = (currentChannel != null) && !isMiniPlayerDismissed
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.background),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background)
+                                .windowInsetsPadding(
+                                    landscapeSafeInsets.only(
+                                        WindowInsetsSides.End + WindowInsetsSides.Top,
+                                    ),
+                                ),
+                        ) {
                             TopAppBar(
                                 expandedHeight = if (isCompactHeight) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
-                                windowInsets = landscapeSafeInsets.only(
-                                    WindowInsetsSides.End + WindowInsetsSides.Top,
-                                ),
+                                windowInsets = WindowInsets(0, 0, 0, 0),
                                 title = {
                                     Text(
                                         text = "StreamPulse TV",
@@ -481,65 +487,77 @@ fun MainNavigationScreen(
                                     containerColor = MaterialTheme.colorScheme.background,
                                 ),
                             )
-                        },
-                        bottomBar = {
-                            if ((currentChannel != null) && !isMiniPlayerDismissed) {
-                                val activeCh = currentChannel!!
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .windowInsetsPadding(
-                                            landscapeSafeInsets.only(
-                                                WindowInsetsSides.Bottom + WindowInsetsSides.End,
-                                            ),
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    MiniPlayerBar(
-                                        channel = activeCh,
-                                        isPlaying = false,
-                                        onTogglePlayPause = {
-                                            if (!isPlaying) viewModel.togglePlayPause()
-                                            viewModel.setFullscreen(enabled = true)
-                                        },
-                                        onExpand = {
-                                            if (!isPlaying) viewModel.togglePlayPause()
-                                            viewModel.setFullscreen(enabled = true)
-                                        },
-                                        onEnterPip = {
-                                            if (!isPlaying) viewModel.togglePlayPause()
-                                            viewModel.requestPip()
-                                        },
-                                        onDismiss = { viewModel.dismissMiniPlayer() },
-                                        isBroken = brokenChannelIds.contains(activeCh.id) || activeCh.isOfflineMetadata(),
-                                    )
-                                }
-                            }
-                        },
-                    ) { innerPadding ->
+                        }
+
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding),
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .windowInsetsPadding(
+                                    if (hasMiniPlayer) {
+                                        landscapeSafeInsets.only(WindowInsetsSides.End)
+                                    } else {
+                                        landscapeSafeInsets.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
+                                    },
+                                ),
                         ) {
                             contentPane()
+                        }
+
+                        if (hasMiniPlayer) {
+                            val activeCh = currentChannel!!
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(
+                                        landscapeSafeInsets.only(
+                                            WindowInsetsSides.Bottom + WindowInsetsSides.End,
+                                        ),
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                MiniPlayerBar(
+                                    channel = activeCh,
+                                    isPlaying = false,
+                                    onTogglePlayPause = {
+                                        if (!isPlaying) viewModel.togglePlayPause()
+                                        viewModel.setFullscreen(enabled = true)
+                                    },
+                                    onExpand = {
+                                        if (!isPlaying) viewModel.togglePlayPause()
+                                        viewModel.setFullscreen(enabled = true)
+                                    },
+                                    onEnterPip = {
+                                        if (!isPlaying) viewModel.togglePlayPause()
+                                        viewModel.requestPip()
+                                    },
+                                    onDismiss = { viewModel.dismissMiniPlayer() },
+                                    isBroken = brokenChannelIds.contains(activeCh.id) || activeCh.isOfflineMetadata(),
+                                )
+                            }
                         }
                     }
                 }
             } else {
-                // Portrait mode: vertical-only insets so TopAppBar clears status bar/notch,
-                // NavigationBar clears bottom system bar, and content always fills full width cleanly.
-                val portraitTopInsets = WindowInsets.statusBarsIgnoringVisibility
-                    .union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Top)
-                val portraitBottomInsets = WindowInsets.navigationBarsIgnoringVisibility
-                    .only(WindowInsetsSides.Bottom)
+                // Portrait mode: deterministic Column layout with vertical-only live system insets
+                // so TopAppBar clears status bar/notch, NavigationBar clears 3-button/gesture bar,
+                // and content starts/ends on the exact pixel with zero overlap after rotation.
+                val portraitTopInsets = livePortraitTopInsets()
+                val portraitBottomInsets = livePortraitBottomInsets()
 
-                Scaffold(
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    topBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(portraitTopInsets),
+                    ) {
                         TopAppBar(
-                            windowInsets = portraitTopInsets,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
                             title = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -570,125 +588,124 @@ fun MainNavigationScreen(
                                 containerColor = MaterialTheme.colorScheme.background,
                             ),
                         )
-                    },
-                    bottomBar = {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            if ((currentChannel != null) && !isMiniPlayerDismissed) {
-                                val activeCh = currentChannel!!
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    MiniPlayerBar(
-                                        channel = activeCh,
-                                        isPlaying = false,
-                                        onTogglePlayPause = {
-                                            if (!isPlaying) viewModel.togglePlayPause()
-                                            viewModel.setFullscreen(enabled = true)
-                                        },
-                                        onExpand = {
-                                            if (!isPlaying) viewModel.togglePlayPause()
-                                            viewModel.setFullscreen(enabled = true)
-                                        },
-                                        onEnterPip = {
-                                            if (!isPlaying) viewModel.togglePlayPause()
-                                            viewModel.requestPip()
-                                        },
-                                        onDismiss = { viewModel.dismissMiniPlayer() },
-                                        isBroken = brokenChannelIds.contains(activeCh.id) || activeCh.isOfflineMetadata(),
-                                    )
-                                }
-                            }
+                    }
 
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                                windowInsets = portraitBottomInsets,
-                                modifier = Modifier.testTag("bottom_nav_bar"),
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        contentPane()
+                    }
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if ((currentChannel != null) && !isMiniPlayerDismissed) {
+                            val activeCh = currentChannel!!
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                NavigationBarItem(
-                                    selected = currentTab == ScreenTab.HOME,
-                                    onClick = { viewModel.selectTab(ScreenTab.HOME) },
-                                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                    label = {
-                                        Text(
-                                            text = appStrings.liveTab,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (currentTab == ScreenTab.HOME) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                MiniPlayerBar(
+                                    channel = activeCh,
+                                    isPlaying = false,
+                                    onTogglePlayPause = {
+                                        if (!isPlaying) viewModel.togglePlayPause()
+                                        viewModel.setFullscreen(enabled = true)
                                     },
-                                    alwaysShowLabel = true,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                                    ),
-                                    modifier = Modifier.testTag("nav_home"),
-                                )
-                                NavigationBarItem(
-                                    selected = currentTab == ScreenTab.FAVORITES,
-                                    onClick = { viewModel.selectTab(ScreenTab.FAVORITES) },
-                                    icon = { Icon(Icons.Default.Star, contentDescription = "Favorites") },
-                                    label = {
-                                        Text(
-                                            text = appStrings.favoritesTab,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (currentTab == ScreenTab.FAVORITES) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                    onExpand = {
+                                        if (!isPlaying) viewModel.togglePlayPause()
+                                        viewModel.setFullscreen(enabled = true)
                                     },
-                                    alwaysShowLabel = true,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                                    ),
-                                    modifier = Modifier.testTag("nav_favorites"),
-                                )
-                                NavigationBarItem(
-                                    selected = (currentTab == ScreenTab.SETTINGS) || (currentTab == ScreenTab.PARENTAL),
-                                    onClick = { viewModel.selectTab(ScreenTab.SETTINGS) },
-                                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                                    label = {
-                                        Text(
-                                            text = appStrings.settingsTab,
-                                            fontSize = 11.sp,
-                                            fontWeight = if ((currentTab == ScreenTab.SETTINGS) || (currentTab == ScreenTab.PARENTAL)) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                    onEnterPip = {
+                                        if (!isPlaying) viewModel.togglePlayPause()
+                                        viewModel.requestPip()
                                     },
-                                    alwaysShowLabel = true,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                                    ),
-                                    modifier = Modifier.testTag("nav_settings"),
+                                    onDismiss = { viewModel.dismissMiniPlayer() },
+                                    isBroken = brokenChannelIds.contains(activeCh.id) || activeCh.isOfflineMetadata(),
                                 )
                             }
                         }
-                    },
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    ) {
-                        contentPane()
+
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            windowInsets = portraitBottomInsets,
+                            modifier = Modifier.testTag("bottom_nav_bar"),
+                        ) {
+                            NavigationBarItem(
+                                selected = currentTab == ScreenTab.HOME,
+                                onClick = { viewModel.selectTab(ScreenTab.HOME) },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                label = {
+                                    Text(
+                                        text = appStrings.liveTab,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentTab == ScreenTab.HOME) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                alwaysShowLabel = true,
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                ),
+                                modifier = Modifier.testTag("nav_home"),
+                            )
+                            NavigationBarItem(
+                                selected = currentTab == ScreenTab.FAVORITES,
+                                onClick = { viewModel.selectTab(ScreenTab.FAVORITES) },
+                                icon = { Icon(Icons.Default.Star, contentDescription = "Favorites") },
+                                label = {
+                                    Text(
+                                        text = appStrings.favoritesTab,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentTab == ScreenTab.FAVORITES) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                alwaysShowLabel = true,
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                ),
+                                modifier = Modifier.testTag("nav_favorites"),
+                            )
+                            NavigationBarItem(
+                                selected = (currentTab == ScreenTab.SETTINGS) || (currentTab == ScreenTab.PARENTAL),
+                                onClick = { viewModel.selectTab(ScreenTab.SETTINGS) },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                                label = {
+                                    Text(
+                                        text = appStrings.settingsTab,
+                                        fontSize = 11.sp,
+                                        fontWeight = if ((currentTab == ScreenTab.SETTINGS) || (currentTab == ScreenTab.PARENTAL)) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                alwaysShowLabel = true,
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                ),
+                                modifier = Modifier.testTag("nav_settings"),
+                            )
+                        }
                     }
                 }
             }

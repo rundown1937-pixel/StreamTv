@@ -55,7 +55,11 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier,
     isBroken: Boolean = false,
 ) {
-    val (cardBg, cardBorder, socketBg, socketBorder) = LocalAppThemeColors.current
+    val appColors = LocalAppThemeColors.current
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
 
     BoxWithConstraints(
         modifier = modifier
@@ -73,8 +77,8 @@ fun MiniPlayerBar(
         val isCompact = maxWidth < 400.dp
         val isUltraCompact = maxWidth < 340.dp
         val logoSize = if (isCompact) 36.dp else 44.dp
-        val iconBtnSize = if (isCompact) 36.dp else 40.dp
-        val playBtnSize = if (isCompact) 36.dp else 42.dp
+        val iconBtnSize = 48.dp
+        val playBtnSize = 48.dp
 
         Row(
             modifier = Modifier

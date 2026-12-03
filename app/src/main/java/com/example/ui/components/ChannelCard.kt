@@ -60,7 +60,10 @@ fun ChannelCard(
     onToggleFavorite: () -> Unit,
 ) {
     val appColors = LocalAppThemeColors.current
-    val (cardBg, cardBorder, socketBg, socketBorder) = appColors
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
     val isOfflineByMeta = channel.isOfflineMetadata()
     val isEffectivelyOffline = isBroken || !isLive || isOfflineByMeta
     val statusBgColor = if (isEffectivelyOffline) OfflineRed.copy(alpha = 0.15f) else LiveGreen.copy(alpha = 0.15f)
@@ -91,7 +94,7 @@ fun ChannelCard(
         val isCompact = maxWidth < 360.dp
         val isVeryCompact = maxWidth < 305.dp
         val logoContainerSize = if (isCompact) 44.dp else 52.dp
-        val favButtonSize = if (isCompact) 40.dp else 48.dp
+        val favButtonSize = 48.dp
 
         Column(
             modifier = Modifier

@@ -194,7 +194,7 @@ class ProfileRepository(context: Context) {
     private fun saveProfiles(list: List<UserProfile>) {
         try {
             val array = JSONArray()
-            for ((id, name, avatarEmoji, avatarBgColorHex, isKidsProfile, favorites, watchHistory, _) in list) {
+            for ((id, name, avatarEmoji, avatarBgColorHex, isKidsProfile, favorites, watchHistory) in list) {
                 val obj = JSONObject()
                 obj.put("id", id)
                 obj.put("name", name)
@@ -247,7 +247,7 @@ class ProfileRepository(context: Context) {
         val current = _activeProfile.value ?: return
         val currentHistory = current.watchHistory.toMutableList()
         // Remove prior entry if existing to push to top
-        currentHistory.removeAll { (historyChannelId) -> historyChannelId == channelId }
+        currentHistory.removeAll { it.channelId == channelId }
         currentHistory.add(
             0,
             WatchHistoryEntry(

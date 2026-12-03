@@ -661,9 +661,9 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         }.toList()
 
         if (params.sortOrder == ChannelSortOrder.A_TO_Z) {
-            mappedChannels.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { (_, name) -> name.trim() })
+            mappedChannels.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
         } else {
-            mappedChannels.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { (_, name) -> name.trim() })
+            mappedChannels.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
         }
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, playlistRepo.channels.value)
@@ -703,11 +703,11 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
             }.toList()
         } else {
             val topChannelNames = history.asSequence().map(com.example.data.model.WatchHistoryEntry::channelName).toSet()
-            val matching = eligible.filter { (_, name) -> name in topChannelNames }
+            val matching = eligible.filter { it.name in topChannelNames }
             val preferredGenres = matching.asSequence().map(Channel::genre).groupingBy { it }.eachCount()
-            val bestGenre = preferredGenres.maxByOrNull { (_, count) -> count }?.key ?: "News"
+            val bestGenre = preferredGenres.maxByOrNull { it.value }?.key ?: "News"
 
-            eligible.asSequence().filter { (_, _, _, _, genre) -> genre.equals(bestGenre, ignoreCase = true) }
+            eligible.asSequence().filter { it.genre.equals(bestGenre, ignoreCase = true) }
                 .take(6)
                 .map { c ->
                     c.copy(isFavorite = favs.contains(c.id), isLocked = lockedIds.contains(c.id))
@@ -728,8 +728,8 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         val channelMap = channels.associateBy(Channel::id)
 
         // Find channels matching recent watch history
-        val watched = history.asSequence().mapNotNull { (_, channelId) ->
-            channelMap[channelId]
+        val watched = history.asSequence().mapNotNull { entry ->
+            channelMap[entry.channelId]
         }.distinctBy(Channel::id).take(5).toList()
 
         // If fewer than 5 watched yet, supplement with top verified channels so quick resume is always populated
@@ -978,11 +978,11 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun refreshStorageMetrics() {
         viewModelScope.launch(Dispatchers.IO) {
-            val (offlineCount, historyCount) = historyAndOfflineRepo.getDatabaseStorageSummary()
-            val totalSize = (offlineCount * 1.5) + (historyCount * 0.05)
+            val storageSummary = historyAndOfflineRepo.getDatabaseStorageSummary()
+            val totalSize = (storageSummary.first * 1.5) + (storageSummary.second * 0.05)
             _storageMetrics.value = StorageMetrics(
-                offlineChannelsCount = offlineCount,
-                historyEntriesCount = historyCount,
+                offlineChannelsCount = storageSummary.first,
+                historyEntriesCount = storageSummary.second,
                 totalCacheSizeMb = String.format(Locale.US, "%.1f", totalSize).toDoubleOrNull() ?: 14.2,
             )
         }

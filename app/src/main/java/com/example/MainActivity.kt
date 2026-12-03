@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +24,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -32,32 +34,49 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.screens.AppSplashScreen
 import com.example.ui.screens.MainNavigationScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.util.LiveSystemInsets
+import com.example.ui.util.LocalLiveSystemInsets
 import com.example.ui.viewmodel.TVViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-class MainActivity : FragmentActivity() {
+class MainActivity : ComponentActivity() {
 
     private companion object {
         const val LOCAL_NETWORK_PERMISSION_REQUESTED = "local_network_permission_requested"
+        const val STARTUP_PERMISSIONS_REQUESTED = "startup_permissions_requested"
     }
 
     private val viewModel: TVViewModel by viewModels()
+    private val startupPermissionsReady = MutableStateFlow(false)
+    private val liveSystemInsets = MutableStateFlow<LiveSystemInsets?>(null)
     private var localNetworkPermissionDialog: AlertDialog? = null
     private var isCurrentThemeLight: Boolean = false
+    private var lastAppliedFullscreenBars: Boolean? = null
     private val reapplyInsetsRunnable = Runnable {
         if (!isDestroyed && !isFinishing) {
-            applySystemBars(viewModel.isFullscreen.value)
+            syncLiveInsetsFromRoot()
+            applySystemBars(viewModel.isFullscreen.value, force = false)
             ViewCompat.requestApplyInsets(window.decorView)
         }
     }
+
+    private val startupPermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            if (Build.VERSION.SDK_INT >= 37 && results.containsKey(Manifest.permission.ACCESS_LOCAL_NETWORK)) {
+                viewModel.onLocalNetworkPermissionResult(
+                    results[Manifest.permission.ACCESS_LOCAL_NETWORK] == true,
+                )
+            }
+            startupPermissionsReady.value = true
+        }
 
     private val localNetworkPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -77,6 +96,42 @@ class MainActivity : FragmentActivity() {
             }
         }
 
+    private fun requestRequiredStartupPermissions() {
+        val missingPermissions = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT >= 37 &&
+                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            }
+        }
+
+        if (missingPermissions.isEmpty()) {
+            startupPermissionsReady.value = true
+            return
+        }
+
+        val prefs = getSharedPreferences("stream_pulse_permissions", MODE_PRIVATE)
+        val alreadyPrompted = prefs.getBoolean(STARTUP_PERMISSIONS_REQUESTED, false)
+        val canPromptAny = !alreadyPrompted || missingPermissions.any { shouldShowRequestPermissionRationale(it) }
+        if (!canPromptAny) {
+            startupPermissionsReady.value = true
+            return
+        }
+
+        prefs.edit {
+            putBoolean(STARTUP_PERMISSIONS_REQUESTED, true)
+            if (missingPermissions.contains(Manifest.permission.ACCESS_LOCAL_NETWORK)) {
+                putBoolean(LOCAL_NETWORK_PERMISSION_REQUESTED, true)
+            }
+        }
+        startupPermissionsLauncher.launch(missingPermissions.toTypedArray())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -84,6 +139,9 @@ class MainActivity : FragmentActivity() {
         )
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+
+        // Request all applicable runtime permissions upfront before transitioning out of splash
+        requestRequiredStartupPermissions()
 
         // Defer non-critical analytics and ads off the UI thread and critical startup frame path
         val appContext = applicationContext
@@ -118,6 +176,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val themeMode by viewModel.appThemeMode.collectAsState()
             val isFullscreen by viewModel.isFullscreen.collectAsState()
+            val currentLiveInsets by liveSystemInsets.collectAsState()
             val isLightTheme = themeMode == com.example.ui.theme.AppThemeMode.WHITE
             androidx.compose.runtime.LaunchedEffect(isLightTheme, isFullscreen) {
                 isCurrentThemeLight = isLightTheme
@@ -131,72 +190,114 @@ class MainActivity : FragmentActivity() {
                     statusBarStyle = barStyle,
                     navigationBarStyle = barStyle,
                 )
-                applySystemBars(isFullscreen)
+                applySystemBars(isFullscreen, force = true)
                 if (!isFullscreen) {
                     scheduleFreshWindowInsets()
                 }
             }
 
-            MyApplicationTheme(themeMode = themeMode) {
-                val isLaunchFinished by viewModel.isAppLaunchCountdownFinished.collectAsState()
+            CompositionLocalProvider(LocalLiveSystemInsets provides currentLiveInsets) {
+                MyApplicationTheme(themeMode = themeMode) {
+                    val isLaunchFinished by viewModel.isAppLaunchCountdownFinished.collectAsState()
+                    val permissionsReady by startupPermissionsReady.collectAsState()
 
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Crossfade(
-                        targetState = isLaunchFinished,
-                        label = "app_launch_crossfade",
-                    ) { ready ->
-                        if (!ready) {
-                            AppSplashScreen(
-                                viewModel = viewModel,
-                                onFinished = {
-                                    viewModel.completeAppLaunch()
-                                },
-                            )
-                        } else {
-                            MainNavigationScreen(viewModel = viewModel)
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        Crossfade(
+                            targetState = isLaunchFinished && permissionsReady,
+                            label = "app_launch_crossfade",
+                        ) { ready ->
+                            if (!ready) {
+                                AppSplashScreen(
+                                    viewModel = viewModel,
+                                    permissionsReady = permissionsReady,
+                                    onFinished = {
+                                        viewModel.completeAppLaunch()
+                                    },
+                                )
+                            } else {
+                                MainNavigationScreen(viewModel = viewModel)
+                            }
                         }
                     }
                 }
             }
         }
+
+        val contentRoot = findViewById<android.view.View>(android.R.id.content)
+        ViewCompat.setOnApplyWindowInsetsListener(contentRoot) { view, insets ->
+            updateLiveInsets(insets)
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
+        contentRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if ((right - left != oldRight - oldLeft) || (bottom - top != oldBottom - oldTop)) {
+                syncLiveInsetsFromRoot()
+            }
+        }
+        scheduleFreshWindowInsets()
     }
 
-    private fun applySystemBars(fullscreen: Boolean) {
+    override fun onResume() {
+        super.onResume()
+        scheduleFreshWindowInsets()
+    }
+
+    private fun updateLiveInsets(insets: WindowInsetsCompat) {
+        val next = LiveSystemInsets.from(insets)
+        if (liveSystemInsets.value != next) {
+            liveSystemInsets.value = next
+        }
+    }
+
+    private fun syncLiveInsetsFromRoot() {
+        ViewCompat.getRootWindowInsets(window.decorView)?.let(::updateLiveInsets)
+    }
+
+    private fun applySystemBars(fullscreen: Boolean, force: Boolean = false) {
         val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
+        val stateChanged = force || (lastAppliedFullscreenBars != fullscreen)
+        lastAppliedFullscreenBars = fullscreen
         if (fullscreen) {
             windowInsetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             windowInsetsController.isAppearanceLightStatusBars = false
             windowInsetsController.isAppearanceLightNavigationBars = false
-            windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
+            if (stateChanged) {
+                windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
+            }
         } else {
             windowInsetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
             windowInsetsController.isAppearanceLightStatusBars = isCurrentThemeLight
             windowInsetsController.isAppearanceLightNavigationBars = isCurrentThemeLight
-            windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+            val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
+            val barsHidden = rootInsets != null && !rootInsets.isVisible(WindowInsetsCompat.Type.systemBars())
+            if (stateChanged || barsHidden) {
+                windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
     private fun scheduleFreshWindowInsets() {
         val decor = window.decorView
         decor.removeCallbacks(reapplyInsetsRunnable)
+        syncLiveInsetsFromRoot()
         ViewCompat.requestApplyInsets(decor)
         decor.post(reapplyInsetsRunnable)
-        decor.postDelayed(reapplyInsetsRunnable, 150L)
-        decor.postDelayed(reapplyInsetsRunnable, 350L)
+        decor.postDelayed(reapplyInsetsRunnable, 120L)
+        decor.postDelayed(reapplyInsetsRunnable, 300L)
+        decor.postDelayed(reapplyInsetsRunnable, 550L)
     }
 
     private fun updateFullscreenOrientation(fullscreen: Boolean) {
         if (fullscreen) {
             // Open channels directly in landscape (supports both normal & reverse landscape)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            applySystemBars(fullscreen = true)
+            applySystemBars(fullscreen = true, force = true)
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             // Allow full vertical & horizontal orientation across all browse screens
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            applySystemBars(fullscreen = false)
+            applySystemBars(fullscreen = false, force = true)
             scheduleFreshWindowInsets()
             // Only clear keep-screen-on if not playing
             if (!viewModel.isPlaying.value) {
@@ -217,7 +318,7 @@ class MainActivity : FragmentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val fullscreen = viewModel.isFullscreen.value
-        applySystemBars(fullscreen)
+        applySystemBars(fullscreen, force = false)
         scheduleFreshWindowInsets()
     }
 
@@ -225,9 +326,11 @@ class MainActivity : FragmentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             val fullscreen = viewModel.isFullscreen.value
-            applySystemBars(fullscreen)
+            applySystemBars(fullscreen, force = false)
             if (!fullscreen) {
-                ViewCompat.requestApplyInsets(window.decorView)
+                scheduleFreshWindowInsets()
+            } else {
+                syncLiveInsetsFromRoot()
             }
         }
     }

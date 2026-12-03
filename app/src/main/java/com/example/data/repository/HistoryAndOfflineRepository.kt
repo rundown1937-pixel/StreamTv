@@ -81,16 +81,16 @@ class HistoryAndOfflineRepository(context: Context) {
 
     suspend fun saveOfflineChannels(channels: List<Channel>) = withContext(Dispatchers.IO) {
         if (channels.isEmpty()) return@withContext
-        val entities = channels.mapIndexed { idx, (id, name, streamUrl, logoUrl, genre, country, language, _, _, resolution) ->
+        val entities = channels.mapIndexed { idx, channel ->
             OfflineChannelEntity(
-                id = id,
-                name = name,
-                streamUrl = streamUrl,
-                logoUrl = logoUrl,
-                genre = genre,
-                country = country,
-                language = language,
-                resolution = resolution,
+                id = channel.id,
+                name = channel.name,
+                streamUrl = channel.streamUrl,
+                logoUrl = channel.logoUrl,
+                genre = channel.genre,
+                country = channel.country,
+                language = channel.language,
+                resolution = channel.resolution,
                 fileSizeMb = 45.0 + ((idx % 6) * 15.0),
                 durationMinutes = 60,
                 downloadProgress = 1.0f,

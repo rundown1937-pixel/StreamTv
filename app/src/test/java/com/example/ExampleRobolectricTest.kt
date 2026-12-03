@@ -69,12 +69,12 @@ class ExampleRobolectricTest {
 
   @Test
   fun `localized strings work correctly across all supported languages`() {
-    val (_, enLiveTab) = com.example.util.getStringsForLanguage("en")
-    val (_, hiLiveTab) = com.example.util.getStringsForLanguage("hi")
-    val (_, esLiveTab) = com.example.util.getStringsForLanguage("es")
-    val (_, frLiveTab) = com.example.util.getStringsForLanguage("fr")
-    val (_, deLiveTab) = com.example.util.getStringsForLanguage("de")
-    val (_, arLiveTab) = com.example.util.getStringsForLanguage("ar")
+    val enLiveTab = com.example.util.getStringsForLanguage("en").liveTab
+    val hiLiveTab = com.example.util.getStringsForLanguage("hi").liveTab
+    val esLiveTab = com.example.util.getStringsForLanguage("es").liveTab
+    val frLiveTab = com.example.util.getStringsForLanguage("fr").liveTab
+    val deLiveTab = com.example.util.getStringsForLanguage("de").liveTab
+    val arLiveTab = com.example.util.getStringsForLanguage("ar").liveTab
 
     assertEquals("Live", enLiveTab)
     assertEquals("लाइव", hiLiveTab)
@@ -229,8 +229,8 @@ class ExampleRobolectricTest {
     assertEquals("", vm.searchQuery.value)
 
     val allChannels = vm.playlistRepo.channels.value
-    assertTrue(allChannels.any { (_, name) -> name.contains("NASA", ignoreCase = true) })
-    val filtered = allChannels.filter { (_, name) -> name.contains("NASA", ignoreCase = true) }
+    assertTrue(allChannels.any { it.name.contains("NASA", ignoreCase = true) })
+    val filtered = allChannels.filter { it.name.contains("NASA", ignoreCase = true) }
     assertTrue(filtered.isNotEmpty())
     assertEquals("NASA TV HD", filtered[0].name)
   }
@@ -278,11 +278,12 @@ class ExampleRobolectricTest {
     assertTrue("Channel list must not be empty", channels.isNotEmpty())
     assertTrue("Should have 25+ verified original channels", channels.size >= 25)
 
-    for ((id, name, streamUrl, _, genre, country, language) in channels) {
+    for ((id, name, streamUrl, logoUrl, genre, country, language) in channels) {
       assertTrue("Channel ID must not be blank for $name", id.isNotBlank())
       assertTrue("Channel Name must not be blank for $id", name.isNotBlank())
       assertTrue("Stream URL must have a valid absolute scheme for $name", isValidStreamUri(streamUrl))
       assertTrue("Stream URL must not contain localhost or demo", !streamUrl.contains("tears_of_steel") && !streamUrl.contains("bbb_sunflower"))
+      assertTrue("Logo URL must not point to demo assets for $name", logoUrl?.contains("tears_of_steel") != true)
       assertTrue("Channel must have a recognized genre for $name", genre.isNotBlank())
       assertTrue("Channel must have a country code for $name", country.isNotBlank())
       assertTrue("Channel must have a language for $name", language.isNotBlank())
@@ -394,11 +395,11 @@ class ExampleRobolectricTest {
     assertEquals("All channel IDs must be distinct", channels.size, uniqueIds.size)
 
     // Verify channels have original stream links
-    val haveValidLinks = channels.all { (_, _, streamUrl) -> isValidStreamUri(streamUrl) }
+    val haveValidLinks = channels.all { isValidStreamUri(it.streamUrl) }
     assertTrue("All channels must have syntactically valid stream URLs", haveValidLinks)
 
     // Verify channels have non-empty names
-    val hasNames = channels.all { (_, name) -> name.isNotBlank() }
+    val hasNames = channels.all { it.name.isNotBlank() }
     assertTrue("All channels must have official broadcaster names", hasNames)
   }
 
@@ -459,7 +460,7 @@ class ExampleRobolectricTest {
 
     val all = vm.allChannels.value
     assertTrue(all.isNotEmpty())
-    val (targetId) = all.first()
+    val targetId = all.first().id
 
     // Toggle favorite bookmark
     vm.toggleFavorite(targetId)
@@ -481,7 +482,7 @@ class ExampleRobolectricTest {
     val playlistRepo = PlaylistRepository(context)
     val curated = playlistRepo.getCuratedChannels()
 
-    val indianChannels = curated.filter { (_, _, _, _, _, country) -> country == "IN" }
+    val indianChannels = curated.filter { it.country == "IN" }
     assertTrue("Curated channels must contain Indian channels, found ${indianChannels.size}", indianChannels.size >= 5)
 
     val ddNews = indianChannels.firstOrNull { (id) -> id == "dd_news_india" }
@@ -503,11 +504,11 @@ class ExampleRobolectricTest {
     vm.selectCountry("IN")
     testScheduler.advanceUntilIdle()
 
-    val matchesIn = vm.allChannels.value.filter { (id, name, _, _, _, country) ->
-      (country == "IN") || id.contains("india") || name.contains("DD ")
+    val matchesIn = vm.allChannels.value.filter { channel ->
+      (channel.country == "IN") || channel.id.contains("india") || channel.name.contains("DD ")
     }
     assertTrue("Channels matching IN must not be empty", matchesIn.isNotEmpty())
-    assertTrue("Channels should include DD News", matchesIn.any { (_, name) -> name.contains("DD News", ignoreCase = true) })
+    assertTrue("Channels should include DD News", matchesIn.any { it.name.contains("DD News", ignoreCase = true) })
   }
 
   @Test

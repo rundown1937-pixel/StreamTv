@@ -12,20 +12,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import com.example.ui.util.livePortraitBottomInsets
+import com.example.ui.util.livePortraitTopInsets
+import com.example.ui.util.liveSystemBarsAndCutoutInsets
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -120,13 +118,11 @@ fun FullScreenSearchScreen(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isLandscape = maxWidth > maxHeight
-            val safeInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+            val safeInsets = liveSystemBarsAndCutoutInsets()
             val topHeaderInsets = if (isLandscape) {
                 safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             } else {
-                WindowInsets.statusBarsIgnoringVisibility
-                    .union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Top)
+                livePortraitTopInsets()
             }
             val horizontalOnlyInsets = if (isLandscape) {
                 safeInsets.only(WindowInsetsSides.Horizontal)
@@ -136,7 +132,7 @@ fun FullScreenSearchScreen(
             val bottomContentInsets = if (isLandscape) {
                 safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
             } else {
-                WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom)
+                livePortraitBottomInsets()
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
@@ -457,7 +453,10 @@ fun SearchChannelCard(
     modifier: Modifier = Modifier,
 ) {
     val appColors = LocalAppThemeColors.current
-    val (cardBg, cardBorder, socketBg, socketBorder) = appColors
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
+    val socketBorder = appColors.socketBorder
     val isEffectivelyOffline = isBroken || channel.isOfflineMetadata()
     val statusBgColor = if (isEffectivelyOffline) OfflineRed.copy(alpha = 0.15f) else LiveGreen.copy(alpha = 0.15f)
     val statusDotColor = if (isEffectivelyOffline) OfflineRed else LiveGreen

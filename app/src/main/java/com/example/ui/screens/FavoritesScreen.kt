@@ -49,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,7 +70,10 @@ fun FavoritesScreen(
     val favoriteChannels by viewModel.favoriteChannels.collectAsState()
     val currentChannel by viewModel.currentChannel.collectAsState()
     val brokenChannelIds by viewModel.brokenChannelIds.collectAsState()
-    val (cardBg, cardBorder, socketBg) = LocalAppThemeColors.current
+    val appColors = LocalAppThemeColors.current
+    val cardBg = appColors.cardBackground
+    val cardBorder = appColors.cardBorder
+    val socketBg = appColors.socketBackground
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf("ALL") }
@@ -78,11 +83,11 @@ fun FavoritesScreen(
     }
 
     val displayList = remember(favoriteChannels, searchQuery, selectedGenre) {
-        favoriteChannels.filter { (_, name, _, _, genre, country, language) ->
-            val genreMatch = (selectedGenre == "ALL") || genre.equals(selectedGenre, ignoreCase = true)
-            val queryMatch = searchQuery.isBlank() || name.contains(searchQuery, ignoreCase = true) ||
-                    country.contains(searchQuery, ignoreCase = true) ||
-                    language.contains(searchQuery, ignoreCase = true)
+        favoriteChannels.filter { channel ->
+            val genreMatch = (selectedGenre == "ALL") || channel.genre.equals(selectedGenre, ignoreCase = true)
+            val queryMatch = searchQuery.isBlank() || channel.name.contains(searchQuery, ignoreCase = true) ||
+                channel.country.contains(searchQuery, ignoreCase = true) ||
+                channel.language.contains(searchQuery, ignoreCase = true)
             genreMatch && queryMatch
         }
     }
@@ -156,6 +161,7 @@ fun FavoritesScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.semantics { heading() },
                                     )
                                     Text(
                                         text = "${favoriteChannels.size} saved",
@@ -176,7 +182,7 @@ fun FavoritesScreen(
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 42.dp),
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

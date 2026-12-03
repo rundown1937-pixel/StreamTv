@@ -125,10 +125,15 @@ fun MyApplicationTheme(
     themeMode: AppThemeMode = AppThemeMode.SLATE,
     content: @Composable () -> Unit,
 ) {
-    val (colorScheme, appColors) = when (themeMode) {
-        AppThemeMode.DARK -> DarkColorScheme to DarkAppThemeColors
-        AppThemeMode.WHITE -> WhiteColorScheme to WhiteAppThemeColors
-        AppThemeMode.SLATE -> SlateColorScheme to SlateAppThemeColors
+    val colorScheme = when (themeMode) {
+        AppThemeMode.DARK -> DarkColorScheme
+        AppThemeMode.WHITE -> WhiteColorScheme
+        AppThemeMode.SLATE -> SlateColorScheme
+    }
+    val appColors = when (themeMode) {
+        AppThemeMode.DARK -> DarkAppThemeColors
+        AppThemeMode.WHITE -> WhiteAppThemeColors
+        AppThemeMode.SLATE -> SlateAppThemeColors
     }
 
     CompositionLocalProvider(LocalAppThemeColors provides appColors) {

@@ -19,20 +19,17 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import com.example.ui.util.liveSystemBarsAndCutoutInsets
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +77,7 @@ fun AppSplashScreen(
     viewModel: TVViewModel,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    permissionsReady: Boolean = true,
 ) {
     val context = LocalContext.current
     DisposableEffect(Unit) {
@@ -97,11 +95,13 @@ fun AppSplashScreen(
     // Smooth progress representation
     val progressAnim = remember { Animatable(0f) }
 
-    LaunchedEffect(channelCount, isFullPlaylistLoaded) {
+    LaunchedEffect(channelCount, isFullPlaylistLoaded, permissionsReady) {
         if (isFullPlaylistLoaded || (channelCount >= 10000)) {
             progressAnim.animateTo(1f, animationSpec = tween(durationMillis = 150, easing = LinearEasing))
-            delay(100.milliseconds)
-            onFinished()
+            if (permissionsReady) {
+                delay(100.milliseconds)
+                onFinished()
+            }
         } else {
             val approxProgress = (channelCount.toFloat() / 12000f).coerceIn(0.1f, 0.95f)
             progressAnim.animateTo(approxProgress, animationSpec = tween(durationMillis = 150, easing = LinearEasing))
@@ -120,7 +120,7 @@ fun AppSplashScreen(
                 .background(MaterialTheme.colorScheme.background),
         ) {
             val isLandscape = maxWidth > maxHeight
-            val splashInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).let { all ->
+            val splashInsets = liveSystemBarsAndCutoutInsets().let { all ->
                 if (isLandscape) all else all.only(WindowInsetsSides.Vertical)
             }
             val isCompactLandscape = isLandscape && (maxHeight < 520.dp)
@@ -312,7 +312,7 @@ fun AppSplashScreen(
                         isAccent = true,
                         cornerRadius = 12.dp,
                         modifier = Modifier
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("enter_tv_button"),
                     ) {
                         Row(

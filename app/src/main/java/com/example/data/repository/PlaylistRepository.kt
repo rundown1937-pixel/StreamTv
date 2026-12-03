@@ -150,37 +150,130 @@ class PlaylistRepository(private val context: Context) {
             allAccumulated.addAll(curatedChannels)
 
             val assetManager = context.assets
-            val playlistAssets = assetManager?.list("")
-                ?.asSequence()
-                ?.filter { assetName ->
-                    (assetName == "channels_12000.m3u") ||
-                        assetName.matches(Regex("channels_12000_part_\\d{3}\\.m3u"))
-                }
-                ?.sortedBy { if (it == "channels_12000.m3u") "" else it }
-                ?.toList()
-                ?: emptyList()
-
-            for (assetName in playlistAssets) {
+            val assetList = assetManager?.list("")?.toSet().orEmpty()
+            if ("channels_bundled.tsv" in assetList) {
                 try {
-                    val partChannels = ArrayList<Channel>(5000)
-                    assetManager.open(assetName).use { inputStream ->
-                        BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { reader ->
-                            parseM3UStreamRobust(reader, partChannels)
+                    assetManager.open("channels_bundled.tsv").use { inputStream ->
+                        BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), 32 * 1024).use { reader ->
+                            parseCompactTsvStream(reader, allAccumulated) { batchCount ->
+                                if (batchCount % 4000 == 0) {
+                                    _channels.value = allAccumulated.toList()
+                                    _syncMessage.value = "${allAccumulated.size} channel links loaded"
+                                }
+                            }
                         }
                     }
-                    if (partChannels.isNotEmpty()) {
-                        allAccumulated.addAll(partChannels)
-                        playlistMutex.withLock {
-                            _channels.value = allAccumulated.toList()
-                            _syncMessage.value = "${allAccumulated.size} channel links loaded"
-                        }
+                    playlistMutex.withLock {
+                        _channels.value = allAccumulated.toList()
+                        _syncMessage.value = "${allAccumulated.size} channel links loaded"
                     }
                 } catch (e: Exception) {
-                    Log.w("PlaylistRepo", "Bundled playlist part $assetName error: ${e.message}")
+                    Log.w("PlaylistRepo", "Bundled TSV playlist error: ${e.message}")
+                }
+            } else {
+                val playlistAssets = assetList
+                    .asSequence()
+                    .filter { assetName ->
+                        (assetName == "channels_12000.m3u") ||
+                            assetName.matches(Regex("channels_12000_part_\\d{3}\\.m3u"))
+                    }
+                    .sortedBy { if (it == "channels_12000.m3u") "" else it }
+                    .toList()
+
+                for (assetName in playlistAssets) {
+                    try {
+                        val partChannels = ArrayList<Channel>(5000)
+                        assetManager.open(assetName).use { inputStream ->
+                            BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { reader ->
+                                parseM3UStreamRobust(reader, partChannels)
+                            }
+                        }
+                        if (partChannels.isNotEmpty()) {
+                            allAccumulated.addAll(partChannels)
+                            playlistMutex.withLock {
+                                _channels.value = allAccumulated.toList()
+                                _syncMessage.value = "${allAccumulated.size} channel links loaded"
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("PlaylistRepo", "Bundled playlist part $assetName error: ${e.message}")
+                    }
                 }
             }
 
             _isFullPlaylistLoaded.value = true
+        }
+    }
+
+    /**
+     * Fast zero-regex parser for the compact bundled TSV channel asset.
+     * Format: `G\t<group>` switches current group; channel lines are
+     * `<tvgId>\t<title>\t<url>[\t<logo>[\t<country>[\t<lang>[\t<ua>[\t<ref>]]]]]`.
+     */
+    private fun parseCompactTsvStream(
+        reader: BufferedReader,
+        destination: MutableList<Channel>,
+        onProgress: ((Int) -> Unit)? = null,
+    ) {
+        val seenIds = HashSet<String>(15000)
+        destination.mapTo(seenIds) { it.id }
+        var currentGroup = "General"
+        var parsedCount = 0
+
+        var line = reader.readLine()
+        while ((line != null) && (destination.size < 50000)) {
+            if (line.length > 2) {
+                if (line.startsWith("G\t")) {
+                    currentGroup = line.substring(2).ifEmpty { "General" }
+                } else {
+                    val parts = line.split('\t')
+                    if (parts.size >= 3) {
+                        val tvgId = parts[0]
+                        val title = parts[1].ifEmpty { tvgId.ifEmpty { "Channel ${destination.size + 1}" } }
+                        val streamUrl = parts[2]
+                        val logoUrl = parts.getOrNull(3)?.takeIf { it.isNotEmpty() }
+                        val rawCountry = parts.getOrNull(4).orEmpty()
+                        val rawLang = parts.getOrNull(5).orEmpty()
+                        val ua = parts.getOrNull(6)?.takeIf { it.isNotBlank() && !it.equals("No response", ignoreCase = true) }
+                        val ref = parts.getOrNull(7)?.takeIf { it.isNotBlank() && !it.equals("No response", ignoreCase = true) }
+                        val isAdult = currentGroup.contains("adult", ignoreCase = true) ||
+                            title.contains("adult", ignoreCase = true) ||
+                            title.contains("xxx", ignoreCase = true)
+
+                        val detectedCountry = detectCountry(rawCountry, tvgId, title, currentGroup, rawLang)
+                        val detectedLanguage = detectLanguage(rawLang, tvgId, title, currentGroup, detectedCountry)
+                        val normalizedGenre = mapToStandardGenre(currentGroup, title, tvgId)
+
+                        val baseId = tvgId.ifEmpty { "ch_${destination.size + 1}" }
+                        var finalId = baseId
+                        var suffix = 1
+                        while (!seenIds.add(finalId)) {
+                            finalId = "${baseId}_$suffix"
+                            suffix++
+                        }
+
+                        destination.add(
+                            Channel(
+                                id = finalId,
+                                name = title,
+                                streamUrl = streamUrl,
+                                logoUrl = logoUrl,
+                                genre = normalizedGenre,
+                                country = detectedCountry,
+                                language = detectedLanguage,
+                                isAdultOrRestricted = isAdult,
+                                resolution = if (title.contains("1080") || streamUrl.contains("1080") || streamUrl.contains("fhd")) "1080p FHD" else "720p HD",
+                                description = "$normalizedGenre broadcast • $detectedCountry • $detectedLanguage",
+                                httpUserAgent = ua,
+                                httpReferrer = ref,
+                            ),
+                        )
+                        parsedCount++
+                        onProgress?.invoke(parsedCount)
+                    }
+                }
+            }
+            line = reader.readLine()
         }
     }
 
@@ -191,15 +284,29 @@ class PlaylistRepository(private val context: Context) {
     fun loadBundledChannels(): List<Channel> {
         val assetManager = context.assets ?: return emptyList()
         val channels = ArrayList<Channel>(13000)
-        val playlistAssets = assetManager.list("")
-            ?.asSequence()
-            ?.filter { assetName ->
+        val assetList = assetManager.list("")?.toSet().orEmpty()
+        if ("channels_bundled.tsv" in assetList) {
+            try {
+                assetManager.open("channels_bundled.tsv").use { inputStream ->
+                    BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), 32 * 1024).use { reader ->
+                        parseCompactTsvStream(reader, channels)
+                    }
+                }
+                return channels
+            } catch (e: Exception) {
+                Log.w("PlaylistRepo", "Bundled TSV playlist is unreadable: ${e.message}")
+            }
+        }
+
+        val playlistAssets = assetList
+            .asSequence()
+            .filter { assetName ->
                 (assetName == "channels_12000.m3u") ||
                     assetName.matches(Regex("channels_12000_part_\\d{3}\\.m3u"))
             }
-            ?.sortedBy { if (it == "channels_12000.m3u") "" else it }
-            ?.toList()
-            ?.takeIf { it.isNotEmpty() }
+            .sortedBy { if (it == "channels_12000.m3u") "" else it }
+            .toList()
+            .takeIf { it.isNotEmpty() }
             ?: listOf("channels_12000.m3u")
 
         for (assetName in playlistAssets) {
