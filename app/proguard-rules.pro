@@ -6,6 +6,17 @@
 -repackageclasses 'o'
 -overloadaggressively
 
+# Keep Room entities, DAOs, and database for reflection / generated code
+-keep class com.example.data.local.** { *; }
+-keep class com.example.data.model.** { *; }
+-keepclassmembers class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+
+# Keep ViewModels and State models used by Compose and SavedStateHandle
+-keep class * extends androidx.lifecycle.ViewModel { *; }
+-keep class com.example.ui.viewmodel.** { *; }
+
 # Strip verbose/debug/info logging in release builds to shrink DEX size and reduce runtime overhead
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);

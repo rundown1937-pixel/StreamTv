@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val viewModel: TVViewModel by viewModels()
-    private val startupPermissionsReady = MutableStateFlow(false)
+    private val startupPermissionsReady = MutableStateFlow(value = false)
     private val liveSystemInsets = MutableStateFlow<LiveSystemInsets?>(null)
     private var localNetworkPermissionDialog: AlertDialog? = null
     private var isCurrentThemeLight: Boolean = false
@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     private val startupPermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            if (Build.VERSION.SDK_INT >= 37 && results.containsKey(Manifest.permission.ACCESS_LOCAL_NETWORK)) {
+            if ((Build.VERSION.SDK_INT >= 37) && results.containsKey(Manifest.permission.ACCESS_LOCAL_NETWORK)) {
                 viewModel.onLocalNetworkPermissionResult(
                     results[Manifest.permission.ACCESS_LOCAL_NETWORK] == true,
                 )

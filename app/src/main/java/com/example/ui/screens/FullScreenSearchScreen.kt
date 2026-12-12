@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -366,7 +367,22 @@ fun FullScreenSearchScreen(
                         }
                     }
                 } else {
+                    val searchScrollIndex by viewModel.searchScrollIndex.collectAsState()
+                    val searchScrollOffset by viewModel.searchScrollOffset.collectAsState()
+                    val gridState = rememberLazyGridState(
+                        initialFirstVisibleItemIndex = searchScrollIndex,
+                        initialFirstVisibleItemScrollOffset = searchScrollOffset,
+                    )
+
+                    LaunchedEffect(gridState) {
+                        androidx.compose.runtime.snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                            .collect { pair ->
+                                viewModel.saveSearchScrollState(pair.first, pair.second)
+                            }
+                    }
+
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(columns),
                         modifier = Modifier
                             .fillMaxSize()
@@ -431,8 +447,6 @@ fun FullScreenSearchScreen(
                                 channel = channel,
                                 isBroken = isBroken,
                                 onClick = {
-                                    viewModel.closeFullScreenSearch()
-                                    onClose()
                                     viewModel.playChannel(channel, directLandscape = true)
                                 },
                             )

@@ -482,7 +482,7 @@ class ExampleRobolectricTest {
     val playlistRepo = PlaylistRepository(context)
     val curated = playlistRepo.getCuratedChannels()
 
-    val indianChannels = curated.filter { it.country == "IN" }
+    val indianChannels = curated.filter { it.country == "IN" || it.country == "India" }
     assertTrue("Curated channels must contain Indian channels, found ${indianChannels.size}", indianChannels.size >= 5)
 
     val ddNews = indianChannels.firstOrNull { (id) -> id == "dd_news_india" }
@@ -505,7 +505,7 @@ class ExampleRobolectricTest {
     testScheduler.advanceUntilIdle()
 
     val matchesIn = vm.allChannels.value.filter { channel ->
-      (channel.country == "IN") || channel.id.contains("india") || channel.name.contains("DD ")
+      (channel.country == "IN") || (channel.country == "India") || channel.id.contains("india") || channel.name.contains("DD ")
     }
     assertTrue("Channels matching IN must not be empty", matchesIn.isNotEmpty())
     assertTrue("Channels should include DD News", matchesIn.any { it.name.contains("DD News", ignoreCase = true) })
@@ -642,31 +642,31 @@ class ExampleRobolectricTest {
 
     // Verify major worldwide regions are represented
     val regionCodes = vm.availableRegions.map { (code) -> code }
-    assertTrue(regionCodes.contains("US"))
+    assertTrue(regionCodes.contains("USA"))
     assertTrue(regionCodes.contains("UK"))
-    assertTrue(regionCodes.contains("IN"))
-    assertTrue(regionCodes.contains("CA"))
-    assertTrue(regionCodes.contains("DE"))
-    assertTrue(regionCodes.contains("FR"))
-    assertTrue(regionCodes.contains("ES"))
-    assertTrue(regionCodes.contains("IT"))
-    assertTrue(regionCodes.contains("BR"))
-    assertTrue(regionCodes.contains("MX"))
-    assertTrue(regionCodes.contains("JP"))
-    assertTrue(regionCodes.contains("KR"))
-    assertTrue(regionCodes.contains("TR"))
-    assertTrue(regionCodes.contains("SA"))
-    assertTrue(regionCodes.contains("AE"))
-    assertTrue(regionCodes.contains("PK"))
-    assertTrue(regionCodes.contains("BD"))
-    assertTrue(regionCodes.contains("ID"))
-    assertTrue(regionCodes.contains("PH"))
-    assertTrue(regionCodes.contains("NG"))
-    assertTrue(regionCodes.contains("ZA"))
+    assertTrue(regionCodes.contains("India"))
+    assertTrue(regionCodes.contains("Canada"))
+    assertTrue(regionCodes.contains("Germany"))
+    assertTrue(regionCodes.contains("France"))
+    assertTrue(regionCodes.contains("Spain"))
+    assertTrue(regionCodes.contains("Italy"))
+    assertTrue(regionCodes.contains("Brazil"))
+    assertTrue(regionCodes.contains("Mexico"))
+    assertTrue(regionCodes.contains("Japan"))
+    assertTrue(regionCodes.contains("South Korea"))
+    assertTrue(regionCodes.contains("Turkey"))
+    assertTrue(regionCodes.contains("Saudi Arabia"))
+    assertTrue(regionCodes.contains("UAE"))
+    assertTrue(regionCodes.contains("Pakistan"))
+    assertTrue(regionCodes.contains("Bangladesh"))
+    assertTrue(regionCodes.contains("Indonesia"))
+    assertTrue(regionCodes.contains("Philippines"))
+    assertTrue(regionCodes.contains("Nigeria"))
+    assertTrue(regionCodes.contains("South Africa"))
 
     // Test selecting a country
     vm.selectCountry("FR")
-    assertEquals("FR", vm.selectedCountryFilter.value)
+    assertEquals("France", vm.selectedCountryFilter.value)
 
     vm.resetAllFilters()
     assertEquals("ALL", vm.selectedCountryFilter.value)
@@ -736,11 +736,11 @@ class ExampleRobolectricTest {
     assertTrue(channels.isNotEmpty())
 
     // Afghan channels (from group-title="Afghanistan")
-    val afghanChannels = channels.filter { it.country == "AF" }
+    val afghanChannels = channels.filter { it.country == "AF" || it.country == "Afghanistan" }
     assertTrue("Should detect Afghan channels from group-title, found ${afghanChannels.size}", afghanChannels.isNotEmpty())
     val amc = afghanChannels.firstOrNull { it.id.startsWith("AMC.af") }
     assertNotNull(amc)
-    assertEquals("AF", amc?.country)
+    assertEquals("Afghanistan", amc?.country)
     assertEquals("Persian", amc?.language)
 
     // Verify genres are mapped from keywords and not all default to General
@@ -775,7 +775,7 @@ class ExampleRobolectricTest {
 
     assertEquals("News", vm.searchQuery.value)
     assertEquals(com.example.data.model.ChannelGenre.NEWS.displayName, vm.selectedGenre.value)
-    assertEquals("US", vm.selectedCountryFilter.value)
+    assertEquals("USA", vm.selectedCountryFilter.value)
     assertEquals("English", vm.selectedLanguage.value)
     assertEquals("Live Now", vm.selectedSubcategory.value)
 

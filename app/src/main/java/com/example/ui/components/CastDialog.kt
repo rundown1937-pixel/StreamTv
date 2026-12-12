@@ -176,7 +176,7 @@ fun CastDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("cast_dialog_close")
+                modifier = Modifier.testTag("cast_dialog_close"),
             ) {
                 Text("Close")
             }

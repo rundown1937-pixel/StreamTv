@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import com.example.data.model.matchesSearchQuery
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
@@ -40,11 +41,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,9 +88,7 @@ fun FavoritesScreen(
     val displayList = remember(favoriteChannels, searchQuery, selectedGenre) {
         favoriteChannels.filter { channel ->
             val genreMatch = (selectedGenre == "ALL") || channel.genre.equals(selectedGenre, ignoreCase = true)
-            val queryMatch = searchQuery.isBlank() || channel.name.contains(searchQuery, ignoreCase = true) ||
-                channel.country.contains(searchQuery, ignoreCase = true) ||
-                channel.language.contains(searchQuery, ignoreCase = true)
+            val queryMatch = channel.matchesSearchQuery(searchQuery)
             genreMatch && queryMatch
         }
     }
@@ -104,7 +105,22 @@ fun FavoritesScreen(
             else -> 1
         }
 
+        val favoritesScrollIndex by viewModel.favoritesScrollIndex.collectAsState()
+        val favoritesScrollOffset by viewModel.favoritesScrollOffset.collectAsState()
+        val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(
+            initialFirstVisibleItemIndex = favoritesScrollIndex,
+            initialFirstVisibleItemScrollOffset = favoritesScrollOffset,
+        )
+
+        LaunchedEffect(gridState) {
+            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                .collect { pair ->
+                    viewModel.saveFavoritesScrollState(pair.first, pair.second)
+                }
+        }
+
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

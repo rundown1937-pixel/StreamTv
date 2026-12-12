@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Search
+import com.example.data.model.matchesSearchQuery
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -82,10 +83,7 @@ fun ParentalControlsScreen(
             allChannels.take(25)
         } else {
             allChannels.asSequence()
-                .filter { channel ->
-                    channel.name.contains(channelSearchQuery, ignoreCase = true) ||
-                        channel.genre.contains(channelSearchQuery, ignoreCase = true)
-                }
+                .filter { channel -> channel.matchesSearchQuery(channelSearchQuery) }
                 .take(30)
                 .toList()
         }

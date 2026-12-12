@@ -41,12 +41,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,7 +114,22 @@ fun HomeScreen(
             if (columns > 1) filteredChannels.chunked(columns) else emptyList()
         }
 
+        val homeScrollIndex by viewModel.homeScrollIndex.collectAsState()
+        val homeScrollOffset by viewModel.homeScrollOffset.collectAsState()
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+            initialFirstVisibleItemIndex = homeScrollIndex,
+            initialFirstVisibleItemScrollOffset = homeScrollOffset,
+        )
+
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { pair ->
+                    viewModel.saveHomeScrollState(pair.first, pair.second)
+                }
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("home_screen_column"),

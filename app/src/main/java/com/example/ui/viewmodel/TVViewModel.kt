@@ -14,6 +14,7 @@ import com.example.data.model.ChannelGenre
 import com.example.data.model.OfflineMedia
 import com.example.data.model.UserProfile
 import com.example.data.model.isOfflineMetadata
+import com.example.data.model.matchesSearchQuery
 import com.example.data.repository.PlaylistRepository
 import com.example.data.repository.ProfileRepository
 import com.example.data.repository.HistoryAndOfflineRepository
@@ -37,7 +38,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import com.example.data.model.SearchQueryHelper
+import kotlinx.coroutines.flow.flowOf
 import java.net.InetAddress
 import java.net.URI
 
@@ -90,13 +96,81 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
     val localNetworkPermissionRequested: StateFlow<Boolean> = _localNetworkPermissionRequested.asStateFlow()
     private val pendingLocalNetworkActions = mutableListOf<() -> Unit>()
 
-    val appUpdateRepo = com.example.data.repository.AppUpdateRepository()
+    val appUpdateRepo = com.example.data.repository.AppUpdateRepository(app)
     val appUpdateStatus: StateFlow<com.example.data.repository.AppUpdateStatus> = appUpdateRepo.updateStatus
+    val appDownloadState: StateFlow<com.example.data.repository.AppDownloadState> = appUpdateRepo.downloadState
+
+    private val _isUpdateDialogVisible = MutableStateFlow(value = false)
+    val isUpdateDialogVisible: StateFlow<Boolean> = _isUpdateDialogVisible.asStateFlow()
+    private var hasDismissedUpdateDialog = false
+    private var pendingUpdateFile: java.io.File? = null
+
+    init {
+        // Show the in-app update dialog as soon as GitHub reports a newer release.
+        viewModelScope.launch {
+            appUpdateRepo.updateStatus.collect { status ->
+                if ((status is com.example.data.repository.AppUpdateStatus.UpdateAvailable) && !hasDismissedUpdateDialog) {
+                    _isUpdateDialogVisible.value = true
+                }
+            }
+        }
+    }
 
     fun checkForAppUpdate(force: Boolean = true) {
         viewModelScope.launch {
             appUpdateRepo.checkForUpdates(force)
         }
+    }
+
+    fun openUpdateDialog() {
+        if (appUpdateStatus.value is com.example.data.repository.AppUpdateStatus.UpdateAvailable) {
+            hasDismissedUpdateDialog = false
+            _isUpdateDialogVisible.value = true
+        } else {
+            checkForAppUpdate(force = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        hasDismissedUpdateDialog = true
+        _isUpdateDialogVisible.value = false
+    }
+
+    /** Downloads the release APK into cacheDir/updates/ and opens the system installer. */
+    fun startUpdateDownload() {
+        val status = appUpdateStatus.value as? com.example.data.repository.AppUpdateStatus.UpdateAvailable ?: return
+        if (appDownloadState.value is com.example.data.repository.AppDownloadState.Downloading) return
+        viewModelScope.launch {
+            val file = appUpdateRepo.downloadUpdate(status.downloadUrl) ?: return@launch
+            pendingUpdateFile = file
+            if (com.example.ui.util.ApkInstaller.canInstallPackages(app)) {
+                appUpdateRepo.setDownloadState(com.example.data.repository.AppDownloadState.ReadyToInstall(file))
+                com.example.ui.util.ApkInstaller.installApk(app, file)
+            } else {
+                appUpdateRepo.setDownloadState(com.example.data.repository.AppDownloadState.InstallPermissionRequired(file))
+            }
+        }
+    }
+
+    /** Retries the install, for example after the user allowed installs in Settings. */
+    fun installDownloadedUpdate() {
+        val state = appDownloadState.value
+        val file = pendingUpdateFile
+            ?: (state as? com.example.data.repository.AppDownloadState.ReadyToInstall)?.file
+            ?: (state as? com.example.data.repository.AppDownloadState.InstallPermissionRequired)?.file
+            ?: return
+        pendingUpdateFile = file
+        if (!com.example.ui.util.ApkInstaller.canInstallPackages(app)) {
+            appUpdateRepo.setDownloadState(com.example.data.repository.AppDownloadState.InstallPermissionRequired(file))
+            com.example.ui.util.ApkInstaller.openInstallPermissionSettings(app)
+            return
+        }
+        val started = com.example.ui.util.ApkInstaller.installApk(app, file)
+        if (!started) com.example.ui.util.ApkInstaller.openAppSettings(app)
+    }
+
+    fun resetUpdateDownloadState() {
+        appUpdateRepo.resetDownloadState()
     }
 
     // Cached SharedPreferences instance to eliminate repeated Context reflection & disk lookups
@@ -135,61 +209,102 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         settingsPrefs.edit { putString("app_theme_mode", mode.name) }
     }
 
+    // Saved Scroll States across screens & video player navigation
+    private val _homeScrollIndex = MutableStateFlow(0)
+    val homeScrollIndex: StateFlow<Int> = _homeScrollIndex.asStateFlow()
+    private val _homeScrollOffset = MutableStateFlow(0)
+    val homeScrollOffset: StateFlow<Int> = _homeScrollOffset.asStateFlow()
+
+    fun saveHomeScrollState(index: Int, offset: Int) {
+        _homeScrollIndex.value = index
+        _homeScrollOffset.value = offset
+    }
+
+    private val _channelsScrollIndex = MutableStateFlow(0)
+    val channelsScrollIndex: StateFlow<Int> = _channelsScrollIndex.asStateFlow()
+    private val _channelsScrollOffset = MutableStateFlow(0)
+    val channelsScrollOffset: StateFlow<Int> = _channelsScrollOffset.asStateFlow()
+
+    fun saveChannelsScrollState(index: Int, offset: Int) {
+        _channelsScrollIndex.value = index
+        _channelsScrollOffset.value = offset
+    }
+
+    private val _searchScrollIndex = MutableStateFlow(0)
+    val searchScrollIndex: StateFlow<Int> = _searchScrollIndex.asStateFlow()
+    private val _searchScrollOffset = MutableStateFlow(0)
+    val searchScrollOffset: StateFlow<Int> = _searchScrollOffset.asStateFlow()
+
+    fun saveSearchScrollState(index: Int, offset: Int) {
+        _searchScrollIndex.value = index
+        _searchScrollOffset.value = offset
+    }
+
+    private val _favoritesScrollIndex = MutableStateFlow(0)
+    val favoritesScrollIndex: StateFlow<Int> = _favoritesScrollIndex.asStateFlow()
+    private val _favoritesScrollOffset = MutableStateFlow(0)
+    val favoritesScrollOffset: StateFlow<Int> = _favoritesScrollOffset.asStateFlow()
+
+    fun saveFavoritesScrollState(index: Int, offset: Int) {
+        _favoritesScrollIndex.value = index
+        _favoritesScrollOffset.value = offset
+    }
+
     val availableRegions = listOf(
         RegionItem("ALL", "All Regions", "🌍"),
-        RegionItem("US", "United States", "🇺🇸"),
+        RegionItem("India", "India", "🇮🇳"),
+        RegionItem("USA", "United States", "🇺🇸"),
         RegionItem("UK", "United Kingdom", "🇬🇧"),
-        RegionItem("IN", "India", "🇮🇳"),
-        RegionItem("CA", "Canada", "🇨🇦"),
-        RegionItem("AU", "Australia", "🇦🇺"),
-        RegionItem("DE", "Germany", "🇩🇪"),
-        RegionItem("FR", "France", "🇫🇷"),
-        RegionItem("ES", "Spain", "🇪🇸"),
-        RegionItem("IT", "Italy", "🇮🇹"),
-        RegionItem("BR", "Brazil", "🇧🇷"),
-        RegionItem("MX", "Mexico", "🇲🇽"),
-        RegionItem("AR", "Argentina", "🇦🇷"),
-        RegionItem("CO", "Colombia", "🇨🇴"),
-        RegionItem("CL", "Chile", "🇨🇱"),
-        RegionItem("PE", "Peru", "🇵🇪"),
-        RegionItem("JP", "Japan", "🇯🇵"),
-        RegionItem("KR", "South Korea", "🇰🇷"),
-        RegionItem("CN", "China", "🇨🇳"),
-        RegionItem("TR", "Turkey", "🇹🇷"),
-        RegionItem("RU", "Russia", "🇷🇺"),
-        RegionItem("UA", "Ukraine", "🇺🇦"),
-        RegionItem("SA", "Saudi Arabia", "🇸🇦"),
-        RegionItem("AE", "UAE & Arab", "🇦🇪"),
-        RegionItem("QA", "Qatar", "🇶🇦"),
-        RegionItem("EG", "Egypt", "🇪🇬"),
-        RegionItem("PK", "Pakistan", "🇵🇰"),
-        RegionItem("BD", "Bangladesh", "🇧🇩"),
-        RegionItem("ID", "Indonesia", "🇮🇩"),
-        RegionItem("PH", "Philippines", "🇵🇭"),
-        RegionItem("NG", "Nigeria", "🇳🇬"),
-        RegionItem("ZA", "South Africa", "🇿🇦"),
-        RegionItem("NL", "Netherlands", "🇳🇱"),
-        RegionItem("CH", "Switzerland", "🇨🇭"),
-        RegionItem("AT", "Austria", "🇦🇹"),
-        RegionItem("BE", "Belgium", "🇧🇪"),
-        RegionItem("SE", "Sweden", "🇸🇪"),
-        RegionItem("NO", "Norway", "🇳🇴"),
-        RegionItem("DK", "Denmark", "🇩🇰"),
-        RegionItem("FI", "Finland", "🇫🇮"),
-        RegionItem("PL", "Poland", "🇵🇱"),
-        RegionItem("GR", "Greece", "🇬🇷"),
-        RegionItem("PT", "Portugal", "🇵🇹"),
-        RegionItem("IE", "Ireland", "🇮🇪"),
-        RegionItem("NZ", "New Zealand", "🇳🇿"),
-        RegionItem("SG", "Singapore", "🇸🇬"),
-        RegionItem("MY", "Malaysia", "🇲🇾"),
-        RegionItem("TH", "Thailand", "🇹🇭"),
-        RegionItem("VN", "Vietnam", "🇻🇳"),
-        RegionItem("IL", "Israel", "🇮🇱"),
-        RegionItem("MA", "Morocco", "🇲🇦"),
-        RegionItem("DZ", "Algeria", "🇩🇿"),
-        RegionItem("GE", "Georgia", "🇬🇪"),
-        RegionItem("GLOBAL", "Global", "🌐"),
+        RegionItem("Canada", "Canada", "🇨🇦"),
+        RegionItem("Australia", "Australia", "🇦🇺"),
+        RegionItem("Germany", "Germany", "🇩🇪"),
+        RegionItem("France", "France", "🇫🇷"),
+        RegionItem("Spain", "Spain", "🇪🇸"),
+        RegionItem("Italy", "Italy", "🇮🇹"),
+        RegionItem("Brazil", "Brazil", "🇧🇷"),
+        RegionItem("Mexico", "Mexico", "🇲🇽"),
+        RegionItem("Argentina", "Argentina", "🇦🇷"),
+        RegionItem("Colombia", "Colombia", "🇨🇴"),
+        RegionItem("Chile", "Chile", "🇨🇱"),
+        RegionItem("Peru", "Peru", "🇵🇪"),
+        RegionItem("Japan", "Japan", "🇯🇵"),
+        RegionItem("South Korea", "South Korea", "🇰🇷"),
+        RegionItem("China", "China", "🇨🇳"),
+        RegionItem("Turkey", "Turkey", "🇹🇷"),
+        RegionItem("Russia", "Russia", "🇷🇺"),
+        RegionItem("Ukraine", "Ukraine", "🇺🇦"),
+        RegionItem("Saudi Arabia", "Saudi Arabia", "🇸🇦"),
+        RegionItem("UAE", "UAE & Arab", "🇦🇪"),
+        RegionItem("Qatar", "Qatar", "🇶🇦"),
+        RegionItem("Egypt", "Egypt", "🇪🇬"),
+        RegionItem("Pakistan", "Pakistan", "🇵🇰"),
+        RegionItem("Bangladesh", "Bangladesh", "🇧🇩"),
+        RegionItem("Indonesia", "Indonesia", "🇮🇩"),
+        RegionItem("Philippines", "Philippines", "🇵🇭"),
+        RegionItem("Nigeria", "Nigeria", "🇳🇬"),
+        RegionItem("South Africa", "South Africa", "🇿🇦"),
+        RegionItem("Netherlands", "Netherlands", "🇳🇱"),
+        RegionItem("Switzerland", "Switzerland", "🇨🇭"),
+        RegionItem("Austria", "Austria", "🇦🇹"),
+        RegionItem("Belgium", "Belgium", "🇧🇪"),
+        RegionItem("Sweden", "Sweden", "🇸🇪"),
+        RegionItem("Norway", "Norway", "🇳🇴"),
+        RegionItem("Denmark", "Denmark", "🇩🇰"),
+        RegionItem("Finland", "Finland", "🇫🇮"),
+        RegionItem("Poland", "Poland", "🇵🇱"),
+        RegionItem("Greece", "Greece", "🇬🇷"),
+        RegionItem("Portugal", "Portugal", "🇵🇹"),
+        RegionItem("Ireland", "Ireland", "🇮🇪"),
+        RegionItem("New Zealand", "New Zealand", "🇳🇿"),
+        RegionItem("Singapore", "Singapore", "🇸🇬"),
+        RegionItem("Malaysia", "Malaysia", "🇲🇾"),
+        RegionItem("Thailand", "Thailand", "🇹🇭"),
+        RegionItem("Vietnam", "Vietnam", "🇻🇳"),
+        RegionItem("Israel", "Israel", "🇮🇱"),
+        RegionItem("Morocco", "Morocco", "🇲🇦"),
+        RegionItem("Algeria", "Algeria", "🇩🇿"),
+        RegionItem("Georgia", "Georgia", "🇬🇪"),
+        RegionItem("International", "Global", "🌐"),
     )
 
     val availableLanguages = listOf("ALL") + com.example.util.AppLanguage.entries.map { it.displayName }
@@ -436,10 +551,15 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         val sortOrder: ChannelSortOrder,
     )
 
-    // Debounce search query to eliminate redundant 12,000-channel filter sequence runs during fast keystrokes
-    @OptIn(FlowPreview::class)
-    private val debouncedSearchQuery = _searchQuery
-        .debounce { query -> if (query.isBlank()) 0L else 150L }
+    // Debounce search query to 120ms to eliminate redundant search sequence runs during fast keystrokes
+    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+    private val debouncedSearchQuery = _searchQuery.flatMapLatest { query ->
+        if (query.isBlank()) {
+            flowOf(query)
+        } else {
+            flowOf(query).debounce(120L)
+        }
+    }
 
     private val filterParams = combine(
         debouncedSearchQuery,
@@ -463,17 +583,35 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // Combined filtered channel stream
+    private data class FilterInputs(
+        val channels: List<Channel>,
+        val params: FilterParams,
+        val lockedIds: Set<String>,
+        val brokenIds: Set<String>,
+    )
+
+    // Combined filtered channel stream on Dispatchers.Default
     val filteredChannels: StateFlow<List<Channel>> = combine(
         playlistRepo.channels,
         filterParams,
         profileRepo.globallyLockedChannelIds,
         brokenChannelIds,
     ) { channels, params, lockedIds, brokenIds ->
+        filterAndRankChannels(FilterInputs(channels, params, lockedIds, brokenIds))
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, playlistRepo.channels.value)
+
+    private fun filterAndRankChannels(input: FilterInputs): List<Channel> {
+        val channels = input.channels
+        val params = input.params
+        val lockedIds = input.lockedIds
+        val brokenIds = input.brokenIds
         val isKids = params.profile?.isKidsProfile == true
         val favs = params.profile?.favorites ?: emptyList()
 
-        val mappedChannels = channels.asSequence().filter { channel ->
+        val candidates = ArrayList<Channel>(channels.size)
+        for (i in channels.indices) {
+            val channel = channels[i]
             val id = channel.id
             val name = channel.name
             val genre = channel.genre
@@ -484,7 +622,7 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
             val description = channel.description
 
             if ((isKids || params.isAdultRestricted) && isAdultOrRestricted) {
-                return@filter false
+                continue
             }
 
             val isOffline = brokenIds.contains(id) || channel.isOfflineMetadata()
@@ -522,85 +660,85 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
             }
 
             val countryMatches = (params.country == "ALL") || country.equals(params.country, ignoreCase = true) || when (params.country) {
-                    "US" -> country.contains("United States", ignoreCase = true) || country.contains("USA", ignoreCase = true) || id.endsWith(".us", ignoreCase = true)
-                    "UK" -> country.equals("GB", ignoreCase = true) || country.contains("United Kingdom", ignoreCase = true) || country.contains("Britain", ignoreCase = true) || id.endsWith(".uk", ignoreCase = true)
-                    "IN" -> {
-                        country.contains("India", ignoreCase = true) ||
-                        name.contains("India", ignoreCase = true) ||
-                        id.endsWith(".in", ignoreCase = true) ||
-                        id.contains("dd_", ignoreCase = true) ||
-                        name.startsWith("DD ", ignoreCase = true) ||
-                        name.contains("Aaj Tak", ignoreCase = true) ||
-                        name.contains("NDTV", ignoreCase = true) ||
-                        name.contains("News18", ignoreCase = true) ||
-                        name.contains("ABP", ignoreCase = true) ||
-                        name.contains("Republic", ignoreCase = true) ||
-                        name.contains("Times Now", ignoreCase = true) ||
-                        name.contains("WION", ignoreCase = true) ||
-                        name.contains("Sansad", ignoreCase = true) ||
-                        name.contains("Doordarshan", ignoreCase = true) ||
-                        language.contains("Hindi", ignoreCase = true) ||
-                        language.contains("Tamil", ignoreCase = true) ||
-                        language.contains("Telugu", ignoreCase = true) ||
-                        language.contains("Punjabi", ignoreCase = true) ||
-                        language.contains("Malayalam", ignoreCase = true) ||
-                        language.contains("Bengali", ignoreCase = true) ||
-                        language.contains("Marathi", ignoreCase = true) ||
-                        language.contains("Gujarati", ignoreCase = true) ||
-                        language.contains("Kannada", ignoreCase = true)
-                    }
-                    "CA" -> country.contains("Canada", ignoreCase = true) || id.endsWith(".ca", ignoreCase = true)
-                    "AU" -> country.contains("Australia", ignoreCase = true) || id.endsWith(".au", ignoreCase = true)
-                    "DE" -> country.contains("Germany", ignoreCase = true) || id.endsWith(".de", ignoreCase = true) || language.contains("German", ignoreCase = true)
-                    "FR" -> country.contains("France", ignoreCase = true) || id.endsWith(".fr", ignoreCase = true) || language.contains("French", ignoreCase = true)
-                    "ES" -> country.contains("Spain", ignoreCase = true) || id.endsWith(".es", ignoreCase = true) || language.contains("Spanish", ignoreCase = true)
-                    "IT" -> country.contains("Italy", ignoreCase = true) || id.endsWith(".it", ignoreCase = true) || language.contains("Italian", ignoreCase = true)
-                    "BR" -> country.contains("Brazil", ignoreCase = true) || id.endsWith(".br", ignoreCase = true) || language.contains("Portuguese", ignoreCase = true)
-                    "MX" -> country.contains("Mexico", ignoreCase = true) || id.endsWith(".mx", ignoreCase = true)
-                    "AR" -> country.contains("Argentina", ignoreCase = true) || id.endsWith(".ar", ignoreCase = true)
-                    "CO" -> country.contains("Colombia", ignoreCase = true) || id.endsWith(".co", ignoreCase = true)
-                    "CL" -> country.contains("Chile", ignoreCase = true) || id.endsWith(".cl", ignoreCase = true)
-                    "PE" -> country.contains("Peru", ignoreCase = true) || id.endsWith(".pe", ignoreCase = true)
-                    "JP" -> country.contains("Japan", ignoreCase = true) || id.endsWith(".jp", ignoreCase = true) || language.contains("Japanese", ignoreCase = true)
-                    "KR" -> country.contains("Korea", ignoreCase = true) || id.endsWith(".kr", ignoreCase = true) || language.contains("Korean", ignoreCase = true)
-                    "CN" -> country.contains("China", ignoreCase = true) || id.endsWith(".cn", ignoreCase = true) || name.contains("CCTV", ignoreCase = true) || name.contains("CGTN", ignoreCase = true) || language.contains("Chinese", ignoreCase = true)
-                    "TR" -> country.contains("Turkey", ignoreCase = true) || country.contains("Turkiye", ignoreCase = true) || id.contains("trt", ignoreCase = true) || language.contains("Turkish", ignoreCase = true)
-                    "RU" -> country.contains("Russia", ignoreCase = true) || id.endsWith(".ru", ignoreCase = true) || language.contains("Russian", ignoreCase = true)
-                    "UA" -> country.contains("Ukraine", ignoreCase = true) || id.endsWith(".ua", ignoreCase = true) || language.contains("Ukrainian", ignoreCase = true)
-                    "SA" -> country.contains("Saudi", ignoreCase = true) || id.endsWith(".sa", ignoreCase = true)
-                    "AE" -> country.contains("UAE", ignoreCase = true) || country.contains("Arab", ignoreCase = true) || country.contains("Dubai", ignoreCase = true) || id.endsWith(".ae", ignoreCase = true) || language.contains("Arabic", ignoreCase = true)
-                    "QA" -> country.contains("Qatar", ignoreCase = true) || id.contains("aljazeera", ignoreCase = true) || id.endsWith(".qa", ignoreCase = true)
-                    "EG" -> country.contains("Egypt", ignoreCase = true) || id.endsWith(".eg", ignoreCase = true)
-                    "PK" -> country.contains("Pakistan", ignoreCase = true) || name.contains("Pakistan", ignoreCase = true) || id.endsWith(".pk", ignoreCase = true) || language.contains("Urdu", ignoreCase = true)
-                    "BD" -> country.contains("Bangladesh", ignoreCase = true) || name.contains("Bangladesh", ignoreCase = true) || id.endsWith(".bd", ignoreCase = true) || language.contains("Bengali", ignoreCase = true)
-                    "ID" -> country.contains("Indonesia", ignoreCase = true) || id.endsWith(".id", ignoreCase = true) || language.contains("Indonesian", ignoreCase = true)
-                    "PH" -> country.contains("Philippines", ignoreCase = true) || id.endsWith(".ph", ignoreCase = true) || language.contains("Tagalog", ignoreCase = true)
-                    "NG" -> country.contains("Nigeria", ignoreCase = true) || id.endsWith(".ng", ignoreCase = true)
-                    "ZA" -> country.contains("South Africa", ignoreCase = true) || id.endsWith(".za", ignoreCase = true)
-                    "NL" -> country.contains("Netherlands", ignoreCase = true) || id.endsWith(".nl", ignoreCase = true) || language.contains("Dutch", ignoreCase = true)
-                    "CH" -> country.contains("Switzerland", ignoreCase = true) || id.endsWith(".ch", ignoreCase = true)
-                    "AT" -> country.contains("Austria", ignoreCase = true) || id.contains("redbull", ignoreCase = true) || id.endsWith(".at", ignoreCase = true)
-                    "BE" -> country.contains("Belgium", ignoreCase = true) || id.endsWith(".be", ignoreCase = true)
-                    "SE" -> country.contains("Sweden", ignoreCase = true) || id.endsWith(".se", ignoreCase = true) || language.contains("Swedish", ignoreCase = true)
-                    "NO" -> country.contains("Norway", ignoreCase = true) || id.endsWith(".no", ignoreCase = true) || language.contains("Norwegian", ignoreCase = true)
-                    "DK" -> country.contains("Denmark", ignoreCase = true) || id.endsWith(".dk", ignoreCase = true) || language.contains("Danish", ignoreCase = true)
-                    "FI" -> country.contains("Finland", ignoreCase = true) || id.endsWith(".fi", ignoreCase = true) || language.contains("Finnish", ignoreCase = true)
-                    "PL" -> country.contains("Poland", ignoreCase = true) || id.endsWith(".pl", ignoreCase = true) || language.contains("Polish", ignoreCase = true)
-                    "GR" -> country.contains("Greece", ignoreCase = true) || id.endsWith(".gr", ignoreCase = true) || language.contains("Greek", ignoreCase = true)
-                    "PT" -> country.contains("Portugal", ignoreCase = true) || id.endsWith(".pt", ignoreCase = true) || language.contains("Portuguese", ignoreCase = true)
-                    "IE" -> country.contains("Ireland", ignoreCase = true) || id.endsWith(".ie", ignoreCase = true)
-                    "NZ" -> country.contains("New Zealand", ignoreCase = true) || id.endsWith(".nz", ignoreCase = true)
-                    "SG" -> country.contains("Singapore", ignoreCase = true) || id.endsWith(".sg", ignoreCase = true)
-                    "MY" -> country.contains("Malaysia", ignoreCase = true) || id.endsWith(".my", ignoreCase = true) || language.contains("Malay", ignoreCase = true)
-                    "TH" -> country.contains("Thailand", ignoreCase = true) || id.endsWith(".th", ignoreCase = true) || language.contains("Thai", ignoreCase = true)
-                    "VN" -> country.contains("Vietnam", ignoreCase = true) || id.endsWith(".vn", ignoreCase = true) || language.contains("Vietnamese", ignoreCase = true)
-                    "IL" -> country.contains("Israel", ignoreCase = true) || id.endsWith(".il", ignoreCase = true) || language.contains("Hebrew", ignoreCase = true)
-                    "MA" -> country.contains("Morocco", ignoreCase = true) || id.endsWith(".ma", ignoreCase = true)
-                    "DZ" -> country.contains("Algeria", ignoreCase = true) || id.endsWith(".dz", ignoreCase = true)
-                    "GE" -> country.contains("Georgia", ignoreCase = true) || id.contains("1tv", ignoreCase = true) || id.contains("2tv", ignoreCase = true) || id.endsWith(".ge", ignoreCase = true)
-                    "GLOBAL" -> country.contains("Global", ignoreCase = true) || country.contains("International", ignoreCase = true)
-                    else -> country.contains(params.country, ignoreCase = true)
+                "US" -> country.contains("United States", ignoreCase = true) || country.contains("USA", ignoreCase = true) || id.endsWith(".us", ignoreCase = true)
+                "UK" -> country.equals("GB", ignoreCase = true) || country.contains("United Kingdom", ignoreCase = true) || country.contains("Britain", ignoreCase = true) || id.endsWith(".uk", ignoreCase = true)
+                "IN" -> {
+                    country.contains("India", ignoreCase = true) ||
+                    name.contains("India", ignoreCase = true) ||
+                    id.endsWith(".in", ignoreCase = true) ||
+                    id.contains("dd_", ignoreCase = true) ||
+                    name.startsWith("DD ", ignoreCase = true) ||
+                    name.contains("Aaj Tak", ignoreCase = true) ||
+                    name.contains("NDTV", ignoreCase = true) ||
+                    name.contains("News18", ignoreCase = true) ||
+                    name.contains("ABP", ignoreCase = true) ||
+                    name.contains("Republic", ignoreCase = true) ||
+                    name.contains("Times Now", ignoreCase = true) ||
+                    name.contains("WION", ignoreCase = true) ||
+                    name.contains("Sansad", ignoreCase = true) ||
+                    name.contains("Doordarshan", ignoreCase = true) ||
+                    language.contains("Hindi", ignoreCase = true) ||
+                    language.contains("Tamil", ignoreCase = true) ||
+                    language.contains("Telugu", ignoreCase = true) ||
+                    language.contains("Punjabi", ignoreCase = true) ||
+                    language.contains("Malayalam", ignoreCase = true) ||
+                    language.contains("Bengali", ignoreCase = true) ||
+                    language.contains("Marathi", ignoreCase = true) ||
+                    language.contains("Gujarati", ignoreCase = true) ||
+                    language.contains("Kannada", ignoreCase = true)
                 }
+                "CA" -> country.contains("Canada", ignoreCase = true) || id.endsWith(".ca", ignoreCase = true)
+                "AU" -> country.contains("Australia", ignoreCase = true) || id.endsWith(".au", ignoreCase = true)
+                "DE" -> country.contains("Germany", ignoreCase = true) || id.endsWith(".de", ignoreCase = true) || language.contains("German", ignoreCase = true)
+                "FR" -> country.contains("France", ignoreCase = true) || id.endsWith(".fr", ignoreCase = true) || language.contains("French", ignoreCase = true)
+                "ES" -> country.contains("Spain", ignoreCase = true) || id.endsWith(".es", ignoreCase = true) || language.contains("Spanish", ignoreCase = true)
+                "IT" -> country.contains("Italy", ignoreCase = true) || id.endsWith(".it", ignoreCase = true) || language.contains("Italian", ignoreCase = true)
+                "BR" -> country.contains("Brazil", ignoreCase = true) || id.endsWith(".br", ignoreCase = true) || language.contains("Portuguese", ignoreCase = true)
+                "MX" -> country.contains("Mexico", ignoreCase = true) || id.endsWith(".mx", ignoreCase = true)
+                "AR" -> country.contains("Argentina", ignoreCase = true) || id.endsWith(".ar", ignoreCase = true)
+                "CO" -> country.contains("Colombia", ignoreCase = true) || id.endsWith(".co", ignoreCase = true)
+                "CL" -> country.contains("Chile", ignoreCase = true) || id.endsWith(".cl", ignoreCase = true)
+                "PE" -> country.contains("Peru", ignoreCase = true) || id.endsWith(".pe", ignoreCase = true)
+                "JP" -> country.contains("Japan", ignoreCase = true) || id.endsWith(".jp", ignoreCase = true) || language.contains("Japanese", ignoreCase = true)
+                "KR" -> country.contains("Korea", ignoreCase = true) || id.endsWith(".kr", ignoreCase = true) || language.contains("Korean", ignoreCase = true)
+                "CN" -> country.contains("China", ignoreCase = true) || id.endsWith(".cn", ignoreCase = true) || name.contains("CCTV", ignoreCase = true) || name.contains("CGTN", ignoreCase = true) || language.contains("Chinese", ignoreCase = true)
+                "TR" -> country.contains("Turkey", ignoreCase = true) || country.contains("Turkiye", ignoreCase = true) || id.contains("trt", ignoreCase = true) || language.contains("Turkish", ignoreCase = true)
+                "RU" -> country.contains("Russia", ignoreCase = true) || id.endsWith(".ru", ignoreCase = true) || language.contains("Russian", ignoreCase = true)
+                "UA" -> country.contains("Ukraine", ignoreCase = true) || id.endsWith(".ua", ignoreCase = true) || language.contains("Ukrainian", ignoreCase = true)
+                "SA" -> country.contains("Saudi", ignoreCase = true) || id.endsWith(".sa", ignoreCase = true)
+                "AE" -> country.contains("UAE", ignoreCase = true) || country.contains("Arab", ignoreCase = true) || country.contains("Dubai", ignoreCase = true) || id.endsWith(".ae", ignoreCase = true) || language.contains("Arabic", ignoreCase = true)
+                "QA" -> country.contains("Qatar", ignoreCase = true) || id.contains("aljazeera", ignoreCase = true) || id.endsWith(".qa", ignoreCase = true)
+                "EG" -> country.contains("Egypt", ignoreCase = true) || id.endsWith(".eg", ignoreCase = true)
+                "PK" -> country.contains("Pakistan", ignoreCase = true) || name.contains("Pakistan", ignoreCase = true) || id.endsWith(".pk", ignoreCase = true) || language.contains("Urdu", ignoreCase = true)
+                "BD" -> country.contains("Bangladesh", ignoreCase = true) || name.contains("Bangladesh", ignoreCase = true) || id.endsWith(".bd", ignoreCase = true) || language.contains("Bengali", ignoreCase = true)
+                "ID" -> country.contains("Indonesia", ignoreCase = true) || id.endsWith(".id", ignoreCase = true) || language.contains("Indonesian", ignoreCase = true)
+                "PH" -> country.contains("Philippines", ignoreCase = true) || id.endsWith(".ph", ignoreCase = true) || language.contains("Tagalog", ignoreCase = true)
+                "NG" -> country.contains("Nigeria", ignoreCase = true) || id.endsWith(".ng", ignoreCase = true)
+                "ZA" -> country.contains("South Africa", ignoreCase = true) || id.endsWith(".za", ignoreCase = true)
+                "NL" -> country.contains("Netherlands", ignoreCase = true) || id.endsWith(".nl", ignoreCase = true) || language.contains("Dutch", ignoreCase = true)
+                "CH" -> country.contains("Switzerland", ignoreCase = true) || id.endsWith(".ch", ignoreCase = true)
+                "AT" -> country.contains("Austria", ignoreCase = true) || id.contains("redbull", ignoreCase = true) || id.endsWith(".at", ignoreCase = true)
+                "BE" -> country.contains("Belgium", ignoreCase = true) || id.endsWith(".be", ignoreCase = true)
+                "SE" -> country.contains("Sweden", ignoreCase = true) || id.endsWith(".se", ignoreCase = true) || language.contains("Swedish", ignoreCase = true)
+                "NO" -> country.contains("Norway", ignoreCase = true) || id.endsWith(".no", ignoreCase = true) || language.contains("Norwegian", ignoreCase = true)
+                "DK" -> country.contains("Denmark", ignoreCase = true) || id.endsWith(".dk", ignoreCase = true) || language.contains("Danish", ignoreCase = true)
+                "FI" -> country.contains("Finland", ignoreCase = true) || id.endsWith(".fi", ignoreCase = true) || language.contains("Finnish", ignoreCase = true)
+                "PL" -> country.contains("Poland", ignoreCase = true) || id.endsWith(".pl", ignoreCase = true) || language.contains("Polish", ignoreCase = true)
+                "GR" -> country.contains("Greece", ignoreCase = true) || id.endsWith(".gr", ignoreCase = true) || language.contains("Greek", ignoreCase = true)
+                "PT" -> country.contains("Portugal", ignoreCase = true) || id.endsWith(".pt", ignoreCase = true) || language.contains("Portuguese", ignoreCase = true)
+                "IE" -> country.contains("Ireland", ignoreCase = true) || id.endsWith(".ie", ignoreCase = true)
+                "NZ" -> country.contains("New Zealand", ignoreCase = true) || id.endsWith(".nz", ignoreCase = true)
+                "SG" -> country.contains("Singapore", ignoreCase = true) || id.endsWith(".sg", ignoreCase = true)
+                "MY" -> country.contains("Malaysia", ignoreCase = true) || id.endsWith(".my", ignoreCase = true) || language.contains("Malay", ignoreCase = true)
+                "TH" -> country.contains("Thailand", ignoreCase = true) || id.endsWith(".th", ignoreCase = true) || language.contains("Thai", ignoreCase = true)
+                "VN" -> country.contains("Vietnam", ignoreCase = true) || id.endsWith(".vn", ignoreCase = true) || language.contains("Vietnamese", ignoreCase = true)
+                "IL" -> country.contains("Israel", ignoreCase = true) || id.endsWith(".il", ignoreCase = true) || language.contains("Hebrew", ignoreCase = true)
+                "MA" -> country.contains("Morocco", ignoreCase = true) || id.endsWith(".ma", ignoreCase = true)
+                "DZ" -> country.contains("Algeria", ignoreCase = true) || id.endsWith(".dz", ignoreCase = true)
+                "GE" -> country.contains("Georgia", ignoreCase = true) || id.contains("1tv", ignoreCase = true) || id.contains("2tv", ignoreCase = true) || id.endsWith(".ge", ignoreCase = true)
+                "GLOBAL" -> country.contains("Global", ignoreCase = true) || country.contains("International", ignoreCase = true)
+                else -> country.contains(params.country, ignoreCase = true)
+            }
 
             val languageMatches = when (params.language) {
                 "ALL" -> true
@@ -639,34 +777,65 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
                 else -> name.contains(sub, ignoreCase = true) || genre.contains(sub, ignoreCase = true) || description.contains(sub, ignoreCase = true)
             }
 
-            val queryMatches = if (params.query.isBlank()) {
-                true
+            if (params.query.isNotBlank()) {
+                val respectGenre = (params.genre == ChannelGenre.ALL.displayName) || genreMatches
+                val respectCountry = (params.country == "ALL") || countryMatches
+                val respectLanguage = (params.language == "ALL") || languageMatches
+                val respectSubcategory = (params.subcategory == "ALL" || params.subcategory == "Popular") || subcategoryMatches
+                if (respectGenre && respectCountry && respectLanguage && respectSubcategory) {
+                    candidates.add(channel)
+                }
             } else {
-                val qTokens = params.query.trim().lowercase(Locale.ROOT).split("\\s+".toRegex()).filter { it.isNotBlank() }
-                val targetText = "$name $genre $country $language $description $id".lowercase(Locale.ROOT)
-                qTokens.all { targetText.contains(it) }
+                if (genreMatches && subcategoryMatches && countryMatches && languageMatches) {
+                    candidates.add(channel)
+                }
+            }
+        }
+
+        val matchingChannels: List<Channel> = if (params.query.isNotBlank()) {
+            val searchHelper = SearchQueryHelper(params.query)
+            val tier1List = ArrayList<Channel>()
+            val tier2List = ArrayList<Channel>()
+            val unmapped = ArrayList<Channel>()
+
+            for (i in candidates.indices) {
+                val ch = candidates[i]
+                when (searchHelper.getTier(ch)) {
+                    1 -> tier1List.add(ch)
+                    2 -> tier2List.add(ch)
+                    else -> unmapped.add(ch)
+                }
             }
 
-            // When searching by query, prioritize showing matching channels while respecting subcategory filters
-            if (params.query.isNotBlank()) {
-                queryMatches && subcategoryMatches
+            if (tier1List.size + tier2List.size >= 10) {
+                tier1List + tier2List
             } else {
-                genreMatches && subcategoryMatches && countryMatches && languageMatches
+                val tier3List = ArrayList<Channel>()
+                for (i in unmapped.indices) {
+                    val ch = unmapped[i]
+                    if (searchHelper.matchesTier3(ch)) {
+                        tier3List.add(ch)
+                    }
+                }
+                tier1List + tier2List + tier3List
             }
-        }.map { c ->
+        } else {
+            candidates
+        }
+
+        val result = matchingChannels.map { c ->
             c.copy(
                 isFavorite = favs.contains(c.id),
                 isLocked = (lockedIds.contains(c.id)) || c.isAdultOrRestricted,
             )
-        }.toList()
-
-        if (params.sortOrder == ChannelSortOrder.A_TO_Z) {
-            mappedChannels.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
-        } else {
-            mappedChannels.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
         }
-    }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, playlistRepo.channels.value)
+
+        return if (params.sortOrder == ChannelSortOrder.A_TO_Z) {
+            result.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
+        } else {
+            result.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
+        }
+    }
 
     // Dedicated stream for all user-bookmarked favorite channels
     val favoriteChannels: StateFlow<List<Channel>> = combine(
@@ -854,11 +1023,10 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun selectCountry(country: String) {
-        _selectedCountryFilter.value = country
+        _selectedCountryFilter.value = if (country == "ALL") "ALL" else com.example.data.repository.normalizeCountry(country)
     }
 
     fun playChannel(channel: Channel, directLandscape: Boolean = true) {
-        _isFullScreenSearchOpen.value = false
         if (channel.isLocked) {
             _pendingPinChannel.value = channel
             _pinActionType.value = PinActionType.PLAY_CHANNEL
@@ -871,11 +1039,11 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun playChannelNow(channel: Channel, directLandscape: Boolean) {
-        _isFullScreenSearchOpen.value = false
         _playingOfflineMedia.value = null
         _currentChannel.value = channel
         _isPlaying.value = true
         _isMiniPlayerDismissed.value = false
+        _isFullScreenSearchOpen.value = false
         if (directLandscape) {
             _isFullscreen.value = true
         }
@@ -956,7 +1124,6 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun playChannelById(channelId: String, directLandscape: Boolean = true) {
-        _isFullScreenSearchOpen.value = false
         val channel = playlistRepo.channels.value.firstOrNull { (id) -> id == channelId }
             ?: filteredChannels.value.firstOrNull { (id) -> id == channelId }
         if (channel != null) {

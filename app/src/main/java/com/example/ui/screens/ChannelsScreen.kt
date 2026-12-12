@@ -39,12 +39,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,7 +109,22 @@ fun ChannelsScreen(
             else -> 1
         }
 
+        val channelsScrollIndex by viewModel.channelsScrollIndex.collectAsState()
+        val channelsScrollOffset by viewModel.channelsScrollOffset.collectAsState()
+        val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(
+            initialFirstVisibleItemIndex = channelsScrollIndex,
+            initialFirstVisibleItemScrollOffset = channelsScrollOffset,
+        )
+
+        LaunchedEffect(gridState) {
+            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                .collect { pair ->
+                    viewModel.saveChannelsScrollState(pair.first, pair.second)
+                }
+        }
+
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

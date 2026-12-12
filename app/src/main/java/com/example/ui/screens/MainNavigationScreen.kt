@@ -24,6 +24,10 @@ import com.example.ui.util.liveSystemBarsAndCutoutInsets
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,11 +67,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.isOfflineMetadata
+import com.example.data.repository.AppUpdateStatus
 import com.example.ui.components.CastDialog
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PinDialog
 import com.example.ui.components.ProfileSwitchDialog
 import com.example.ui.components.SubtitlesAudioDialog
+import com.example.ui.components.UpdateDialog
 import com.example.ui.components.VideoPlayerView
 import com.example.ui.components.findActivity
 import com.example.ui.viewmodel.ScreenTab
@@ -94,6 +100,9 @@ fun MainNavigationScreen(
     val isPinDialogVisible by viewModel.isPinDialogVisible.collectAsState()
     val pinDialogReason by viewModel.pinDialogReason.collectAsState()
     val isCastDialogVisible by viewModel.isCastDialogVisible.collectAsState()
+    val isUpdateDialogVisible by viewModel.isUpdateDialogVisible.collectAsState()
+    val appDownloadState by viewModel.appDownloadState.collectAsState()
+    val appUpdateStatus by viewModel.appUpdateStatus.collectAsState()
 
     var isProfileSwitchDialogVisible by remember { mutableStateOf(value = false) }
     var isSubtitlesDialogVisible by remember { mutableStateOf(value = false) }
@@ -121,10 +130,10 @@ fun MainNavigationScreen(
                 com.example.util.AdManager.BACK_BUTTON_AD_ID,
             )
         }
-        if (isFullScreenSearchOpen) {
-            viewModel.closeFullScreenSearch()
-        } else if (isFullscreen) {
+        if (isFullscreen) {
             viewModel.setFullscreen(enabled = false)
+        } else if (isFullScreenSearchOpen) {
+            viewModel.closeFullScreenSearch()
         } else if (currentTab != ScreenTab.HOME) {
             viewModel.selectTab(ScreenTab.HOME)
         }
@@ -188,62 +197,9 @@ fun MainNavigationScreen(
             val isCompactPortrait = !isWideScreen && (maxWidth < 400.dp)
             val hasActiveStream = (currentChannel != null) || (playingOfflineMedia != null)
 
-            if (isFullscreen && hasActiveStream) {
-                // Fullscreen video player only
-                val title = playingOfflineMedia?.title ?: currentChannel?.name ?: "StreamPulse TV Live"
-                val subtitle = playingOfflineMedia?.channelName
-                    ?: "${currentChannel?.genre ?: "Entertainment"} • ${currentChannel?.resolution ?: "1080p FHD"}"
-                val streamUrl = playingOfflineMedia?.streamUrl ?: currentChannel?.streamUrl
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
-                ) {
-                    VideoPlayerView(
-                        streamUrl = streamUrl,
-                        title = title,
-                        subtitle = subtitle,
-                        isPlaying = isPlaying,
-                        isFullscreen = true,
-                        aspectRatioMode = aspectRatio,
-                        playbackQuality = playbackQuality,
-                        subtitlesEnabled = subtitlesEnabled,
-                        isCasting = isCastingActive,
-                        castDeviceName = if (isCastingActive) "Wireless Screen Cast" else null,
-                        isFavorite = currentChannel?.id?.let(activeProfile?.favorites.orEmpty()::contains) ?: false,
-                        httpUserAgent = currentChannel?.httpUserAgent,
-                        httpReferrer = currentChannel?.httpReferrer,
-                        onTogglePlayPause = { viewModel.togglePlayPause() },
-                        onToggleFullscreen = { viewModel.toggleFullscreen() },
-                        onCycleAspectRatio = { viewModel.cycleAspectRatio() },
-                        onCycleQuality = { viewModel.cycleQuality() },
-                        onSelectAspectRatio = { mode -> viewModel.setAspectRatio(mode) },
-                        onSelectQuality = { q -> viewModel.setPlaybackQuality(q) },
-                        onPreviousChannel = { viewModel.playPreviousChannel() },
-                        onNextChannel = { viewModel.playNextChannel() },
-                        isMuted = isMuted,
-                        onToggleMute = { viewModel.toggleMute() },
-                        sleepTimerMinutes = sleepTimerMinutes,
-                        onSetSleepTimer = { mins -> viewModel.setSleepTimer(mins) },
-                        onToggleSubtitles = { viewModel.toggleSubtitles() },
-                        onOpenCast = { viewModel.openCastDialog() },
-                        onToggleFavorite = {
-                            currentChannel?.id?.let(viewModel::toggleFavorite)
-                        },
-                        onEnterPip = { viewModel.requestPip() },
-                        onPlaybackStatusChanged = { isOnline ->
-                            currentChannel?.id?.let { channelId ->
-                                if (isOnline) viewModel.markChannelLive(channelId)
-                                else viewModel.markChannelBroken(channelId)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-        } else {
-            val actionButtonSize = 48.dp
-            val topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+            Box(modifier = Modifier.fillMaxSize()) {
+                val actionButtonSize = 48.dp
+                val topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 // Full Screen Search Button
                 IconButton(
                     onClick = { viewModel.openFullScreenSearch() },
@@ -320,8 +276,8 @@ fun MainNavigationScreen(
                 }
             }
 
-            val contentPane: @Composable () -> Unit = {
-                when (currentTab) {
+            val contentPaneFor: @Composable (ScreenTab) -> Unit = { tab ->
+                when (tab) {
                     ScreenTab.HOME -> HomeScreen(viewModel = viewModel)
                     ScreenTab.CHANNELS -> ChannelsScreen(viewModel = viewModel)
                     ScreenTab.PROFILES -> ProfilesScreen(
@@ -337,6 +293,53 @@ fun MainNavigationScreen(
                             viewModel.requestParentalAccess(TVViewModel.PinActionType.OPEN_PARENTAL_SETTINGS)
                         },
                     )
+                }
+            }
+
+            // Swipeable tab order for the bottom navigation / navigation rail.
+            val pagerTabs = remember { listOf(ScreenTab.HOME, ScreenTab.FAVORITES, ScreenTab.SETTINGS) }
+            val pagerState = rememberPagerState(
+                initialPage = pagerTabs.indexOf(currentTab).coerceAtLeast(0),
+            ) { pagerTabs.size }
+
+            // Nav bar / rail tap or programmatic tab change -> animate the pager.
+            LaunchedEffect(currentTab) {
+                val targetIndex = pagerTabs.indexOf(currentTab)
+                if (targetIndex >= 0 && (pagerState.currentPage != targetIndex)) {
+                    pagerState.animateScrollToPage(targetIndex)
+                }
+            }
+
+            // Swipe -> keep the selected tab in sync once the pager settles on a page.
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage }.collect { settled ->
+                    val swipedTab = pagerTabs.getOrNull(settled)
+                    if ((swipedTab != null) && (swipedTab != viewModel.currentTab.value)) {
+                        viewModel.selectTab(swipedTab)
+                    }
+                }
+            }
+
+            // Sub-screens (Channels, Profiles, Parental) keep the plain layout.
+            // Main tabs live in a HorizontalPager so a horizontal swipe moves between them.
+            // Nested horizontal lists (filter chips, channel rows) handle their own drags first,
+            // and the video player is a separate fullscreen overlay, so gestures do not clash.
+            val mainContent: @Composable () -> Unit = {
+                if (pagerTabs.contains(currentTab)) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = pagerTabs.size,
+                        key = { index -> pagerTabs[index].name },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("main_tab_pager"),
+                    ) { page ->
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            contentPaneFor(pagerTabs[page])
+                        }
+                    }
+                } else {
+                    contentPaneFor(currentTab)
                 }
             }
 
@@ -501,7 +504,7 @@ fun MainNavigationScreen(
                                     },
                                 ),
                         ) {
-                            contentPane()
+                            mainContent()
                         }
 
                         if (hasMiniPlayer) {
@@ -595,7 +598,7 @@ fun MainNavigationScreen(
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        contentPane()
+                        mainContent()
                     }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -709,6 +712,61 @@ fun MainNavigationScreen(
                     }
                 }
             }
+
+            // Fullscreen video player overlay
+            if (isFullscreen && hasActiveStream) {
+                val title = playingOfflineMedia?.title ?: currentChannel?.name ?: "StreamPulse TV Live"
+                val subtitle = playingOfflineMedia?.channelName
+                    ?: "${currentChannel?.genre ?: "Entertainment"} • ${currentChannel?.resolution ?: "1080p FHD"}"
+                val streamUrl = playingOfflineMedia?.streamUrl ?: currentChannel?.streamUrl
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                ) {
+                    VideoPlayerView(
+                        streamUrl = streamUrl,
+                        title = title,
+                        subtitle = subtitle,
+                        isPlaying = isPlaying,
+                        isFullscreen = true,
+                        aspectRatioMode = aspectRatio,
+                        playbackQuality = playbackQuality,
+                        subtitlesEnabled = subtitlesEnabled,
+                        isCasting = isCastingActive,
+                        castDeviceName = if (isCastingActive) "Wireless Screen Cast" else null,
+                        isFavorite = currentChannel?.id?.let(activeProfile?.favorites.orEmpty()::contains) ?: false,
+                        httpUserAgent = currentChannel?.httpUserAgent,
+                        httpReferrer = currentChannel?.httpReferrer,
+                        onTogglePlayPause = { viewModel.togglePlayPause() },
+                        onToggleFullscreen = { viewModel.toggleFullscreen() },
+                        onCycleAspectRatio = { viewModel.cycleAspectRatio() },
+                        onCycleQuality = { viewModel.cycleQuality() },
+                        onSelectAspectRatio = { mode -> viewModel.setAspectRatio(mode) },
+                        onSelectQuality = { q -> viewModel.setPlaybackQuality(q) },
+                        onPreviousChannel = { viewModel.playPreviousChannel() },
+                        onNextChannel = { viewModel.playNextChannel() },
+                        isMuted = isMuted,
+                        onToggleMute = { viewModel.toggleMute() },
+                        sleepTimerMinutes = sleepTimerMinutes,
+                        onSetSleepTimer = { mins -> viewModel.setSleepTimer(mins) },
+                        onToggleSubtitles = { viewModel.toggleSubtitles() },
+                        onOpenCast = { viewModel.openCastDialog() },
+                        onToggleFavorite = {
+                            currentChannel?.id?.let(viewModel::toggleFavorite)
+                        },
+                        onEnterPip = { viewModel.requestPip() },
+                        onPlaybackStatusChanged = { isOnline ->
+                            currentChannel?.id?.let { channelId ->
+                                if (isOnline) viewModel.markChannelLive(channelId)
+                                else viewModel.markChannelBroken(channelId)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 
@@ -748,6 +806,24 @@ fun MainNavigationScreen(
             onSelectAudio = { viewModel.setAudioTrack(it) },
         ) {
             isSubtitlesDialogVisible = false
+        }
+    }
+
+    // In-app GitHub release updater dialog
+    if (isUpdateDialogVisible) {
+        val update = appUpdateStatus as? AppUpdateStatus.UpdateAvailable
+        if (update != null) {
+            UpdateDialog(
+                update = update,
+                downloadState = appDownloadState,
+                onUpdateNow = { viewModel.startUpdateDownload() },
+                onRetryDownload = { viewModel.startUpdateDownload() },
+                onInstallNow = { viewModel.installDownloadedUpdate() },
+                onOpenInstallSettings = {
+                    com.example.ui.util.ApkInstaller.openInstallPermissionSettings(context)
+                },
+                onDismiss = { viewModel.dismissUpdateDialog() },
+            )
         }
     }
 

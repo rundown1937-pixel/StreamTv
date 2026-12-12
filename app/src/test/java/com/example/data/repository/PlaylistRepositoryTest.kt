@@ -44,6 +44,9 @@ class PlaylistRepositoryTest {
     @Test
     fun appOpenLoadsFullSyncedCacheAbove13200Channels() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("stream_pulse_playlist", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("cleared_legacy_recategorized_v10", true).putBoolean("cleared_legacy_recategorized_v15", true).commit()
+
         val cacheFile = java.io.File(context.filesDir, "synced_channels_cache.jsonl")
         try {
             cacheFile.bufferedWriter(Charsets.UTF_8).use { writer ->
