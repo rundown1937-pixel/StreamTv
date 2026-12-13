@@ -261,6 +261,5 @@ fun Channel.matchesSearchQuery(query: String): Boolean {
     val helper = SearchQueryHelper(query)
     if (helper.isBlank) return true
     val tier = helper.getTier(this)
-    if (tier in 1..2) return true
-    return helper.matchesTier3(this)
+    return tier in 1..2 || helper.matchesTier3(this)
 }

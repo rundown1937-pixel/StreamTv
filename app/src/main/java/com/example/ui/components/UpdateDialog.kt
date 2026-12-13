@@ -74,7 +74,7 @@ fun UpdateDialog(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "v${update.currentVersion}  →  v${update.latestVersion}",
+                        text = "v${update.currentVersion} → v${update.latestVersion}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
@@ -147,7 +147,7 @@ fun UpdateDialog(
                     }
                     is AppDownloadState.InstallPermissionRequired -> {
                         Text(
-                            text = "StreamPulse TV needs permission to install apps. Open the settings, allow it, then tap Install again.",
+                            text = "StreamPulse TV needs permission to install apps. Open Settings, allow it, then tap Install again.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -205,7 +205,7 @@ fun UpdateDialog(
                         onClick = onUpdateNow,
                         modifier = Modifier.testTag("update_now_btn"),
                     ) {
-                        Text("Update Now")
+                        Text("Update now")
                     }
                 }
             }

@@ -37,8 +37,8 @@ data class PlaylistPreset(
 )
 
 /**
- * Decodes HTML entities commonly found in M3U / TSV channel titles.
- * E.g., &amp;TV -> &TV, &#39; -> ', &quot; -> "
+ * Decodes HTML entities commonly found in M3U and TSV channel titles.
+ * For example, &amp; becomes &, &#39; becomes an apostrophe, and &quot; becomes a double quote.
  */
 fun decodeHtmlEntities(input: String): String {
     if (input.isBlank() || !input.contains('&')) return input
@@ -60,9 +60,8 @@ fun decodeHtmlEntities(input: String): String {
 fun normalizeCountry(input: String): String {
     val clean = decodeHtmlEntities(input.trim())
     if (clean.isBlank()) return "International"
-    val upper = clean.uppercase(Locale.ROOT)
 
-    return when (upper) {
+    return when (val upper = clean.uppercase(Locale.ROOT)) {
         "IN", "IND", "INDIA" -> "India"
         "US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA" -> "USA"
         "GB", "UK", "UNITED KINGDOM", "GREAT BRITAIN" -> "UK"
@@ -1636,14 +1635,6 @@ class PlaylistRepository(private val context: Context) {
         val clean = url.trim().lowercase(Locale.ROOT)
         val withoutScheme = if (clean.contains("://")) clean.substringAfter("://") else clean
         return withoutScheme.trimEnd('/')
-    }
-
-    private fun normalizeNameForDeduplication(name: String): String {
-        val decoded = decodeHtmlEntities(name)
-        return decoded.lowercase(Locale.ROOT)
-            .replace("&", "and")
-            .replace("+", "plus")
-            .replace(Regex("[^a-z0-9]"), "")
     }
 
     private fun mergeChannels(curated: List<Channel>, parsed: List<Channel>): List<Channel> {

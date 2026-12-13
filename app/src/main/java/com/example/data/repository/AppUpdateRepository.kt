@@ -44,7 +44,7 @@ sealed interface AppDownloadState {
         val bytesDownloaded: Long,
         val totalBytes: Long,
     ) : AppDownloadState {
-        /** 0f..1f, or null when the server did not send a Content-Length. */
+        /** Fraction from 0f to 1f, or null when the server did not send a Content-Length. */
         val fraction: Float?
             get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
     }
@@ -184,7 +184,7 @@ class AppUpdateRepository(private val context: Context) {
         val request = Request.Builder()
             .url(apkUrl)
             .header("Accept", APK_MIME_TYPE)
-            .header("User-Agent", userAgent())
+            .header("User-Agent", "StreamPulseTV-Android/${BuildConfig.VERSION_NAME}")
             .build()
 
         try {
@@ -208,8 +208,9 @@ class AppUpdateRepository(private val context: Context) {
                             if (read == -1) break
                             output.write(buffer, 0, read)
                             downloaded += read
+                            // Report every 256 KB, and once more when the last byte arrived.
                             val shouldReport = (downloaded - lastReported) >= 262_144L ||
-                                (total > 0L && downloaded >= total)
+                                total in 1L..downloaded
                             if (shouldReport) {
                                 lastReported = downloaded
                                 _downloadState.value = AppDownloadState.Downloading(
@@ -246,18 +247,12 @@ class AppUpdateRepository(private val context: Context) {
         _downloadState.value = state
     }
 
-    fun resetDownloadState() {
-        _downloadState.value = AppDownloadState.Idle
-    }
-
-    private fun userAgent(): String = "StreamPulseTV-Android/${BuildConfig.VERSION_NAME}"
-
     /** @return parsed JSON, or null when GitHub has no release (HTTP 404). */
     private fun fetchLatestReleaseJson(): JSONObject? {
         val request = Request.Builder()
             .url(LATEST_RELEASE_API)
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", userAgent())
+            .header("User-Agent", "StreamPulseTV-Android/${BuildConfig.VERSION_NAME}")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .build()
 

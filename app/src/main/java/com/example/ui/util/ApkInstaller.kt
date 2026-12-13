@@ -1,5 +1,6 @@
 package com.example.ui.util
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
@@ -19,14 +20,16 @@ object ApkInstaller {
     private fun authority(context: Context): String = "${context.packageName}.fileprovider"
 
     /** Android 8 (API 26) and newer need per-app install permission. */
-    fun canInstallPackages(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
-        return context.packageManager.canRequestPackageInstalls()
-    }
+    fun canInstallPackages(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            context.packageManager.canRequestPackageInstalls()
 
     /** Opens the system screen where the user allows installs from this app. */
+    @SuppressLint("InlinedApi")
     fun openInstallPermissionSettings(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        // ACTION_MANAGE_UNKNOWN_APP_SOURCES is a String constant, so it is safe to reference
+        // on older versions. The screen only exists from Android 8; there startActivity
+        // throws ActivityNotFoundException, which the catch below turns into false.
         return try {
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

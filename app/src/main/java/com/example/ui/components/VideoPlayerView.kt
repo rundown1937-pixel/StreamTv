@@ -651,7 +651,7 @@ fun VideoPlayerView(
     DisposableEffect(audioSessionId, isAudioBoostEnabled) {
         var enhancer: LoudnessEnhancer? = null
         if (isAudioBoostEnabled && (audioSessionId != C.AUDIO_SESSION_ID_UNSET) && (audioSessionId > 0)) {
-            runCatching {
+            ignoringFailure {
                 enhancer = LoudnessEnhancer(audioSessionId).apply {
                     setTargetGain(900)
                     enabled = true
@@ -659,7 +659,7 @@ fun VideoPlayerView(
             }
         }
         onDispose {
-            runCatching {
+            ignoringFailure {
                 enhancer?.enabled = false
                 enhancer?.release()
             }
@@ -687,7 +687,7 @@ fun VideoPlayerView(
                 }
             }
         }
-        runCatching {
+        ignoringFailure {
             ContextCompat.registerReceiver(
                 context,
                 volumeReceiver,
@@ -696,7 +696,7 @@ fun VideoPlayerView(
             )
         }
         onDispose {
-            runCatching { context.unregisterReceiver(volumeReceiver) }
+            ignoringFailure { context.unregisterReceiver(volumeReceiver) }
         }
     }
 
@@ -706,11 +706,11 @@ fun VideoPlayerView(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     if (!currentIsPipMode) {
-                        runCatching { exoPlayer.pause() }
+                        ignoringFailure { exoPlayer.pause() }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    runCatching {
+                    ignoringFailure {
                         systemVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: maxVolume
                         exoPlayer.volume = if (currentIsMuted) 0f else 1f
                         if (currentIsPlaying) {
@@ -826,7 +826,7 @@ fun VideoPlayerView(
                         val group = trackPair.first
                         val idx = trackPair.second
                         Log.i("VideoPlayerView", "Auto-selecting supported audio track[$idx] for stream: $currentStreamUrl")
-                        runCatching {
+                        ignoringFailure {
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                                 .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, idx))
@@ -848,7 +848,7 @@ fun VideoPlayerView(
 
                 // Behind live window recovery
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                    runCatching {
+                    ignoringFailure {
                         exoPlayer.seekToDefaultPosition()
                         exoPlayer.prepare()
                         exoPlayer.play()
@@ -877,7 +877,7 @@ fun VideoPlayerView(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            runCatching {
+            ignoringFailure {
                 if (currentIsVodFile && (exoPlayer.playbackState != Player.STATE_IDLE) && (exoPlayer.currentPosition > 0L)) {
                     currentSavedVodPositionState.longValue = exoPlayer.currentPosition
                 }
@@ -893,7 +893,7 @@ fun VideoPlayerView(
     LaunchedEffect(exoPlayer, streamUrl, isVodFile) {
         while (true) {
             delay(1_000.milliseconds)
-            runCatching {
+            ignoringFailure {
                 if (!isDraggingVolumeSlider) {
                     systemVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: maxVolume
                 }
@@ -921,7 +921,7 @@ fun VideoPlayerView(
             playbackError = null
             try {
                 // Clear stale per-channel video/audio track overrides before loading the new channel
-                runCatching {
+                ignoringFailure {
                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                         .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -1055,10 +1055,10 @@ fun VideoPlayerView(
         audioManager?.let { am ->
             val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             if (clamped != curVol) {
-                runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0) }
+                ignoringFailure { am.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0) }
             }
             if ((clamped > 0) && am.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+                ignoringFailure { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
             }
         }
         systemVolume = clamped
@@ -1355,7 +1355,7 @@ fun VideoPlayerView(
                                                                     val newBrightness = (current + brightnessDelta).coerceIn(0.05f, 1.0f)
                                                                     val lp = act.window.attributes
                                                                     lp.screenBrightness = newBrightness
-                                                                    runCatching { act.window.attributes = lp }
+                                                                    ignoringFailure { act.window.attributes = lp }
                                                                     brightnessHudPercentage = (newBrightness * 100).toInt()
                                                                 }
                                                                 accBrightnessDrag = 0f
@@ -1396,7 +1396,7 @@ fun VideoPlayerView(
                                             when {
                                                 (offset.x < (viewWidth * 0.35f)) && isSeekableStream -> {
                                                     val target = (currentExoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                                    runCatching { currentExoPlayer.seekTo(target) }
+                                                    ignoringFailure { currentExoPlayer.seekTo(target) }
                                                     currentPositionMs = target
                                                     playerFlashMessage = "« Rewind 10s"
                                                 }
@@ -1404,7 +1404,7 @@ fun VideoPlayerView(
                                                     val target = currentExoPlayer.currentPosition + 10_000L
                                                     val dur = currentExoPlayer.duration
                                                     if ((dur == C.TIME_UNSET) || (target <= dur)) {
-                                                        runCatching { currentExoPlayer.seekTo(target) }
+                                                        ignoringFailure { currentExoPlayer.seekTo(target) }
                                                         currentPositionMs = target
                                                     }
                                                     playerFlashMessage = "Forward 10s »"
@@ -1787,7 +1787,7 @@ fun VideoPlayerView(
                                 onClick = {
                                     controlsInteractionTick++
                                     val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                    runCatching { exoPlayer.seekTo(target) }
+                                    ignoringFailure { exoPlayer.seekTo(target) }
                                     currentPositionMs = target
                                 },
                                 cornerRadius = 26.dp,
@@ -1842,7 +1842,7 @@ fun VideoPlayerView(
                                     val target = exoPlayer.currentPosition + 10_000L
                                     val dur = exoPlayer.duration
                                     if ((dur == C.TIME_UNSET) || (target <= dur)) {
-                                        runCatching { exoPlayer.seekTo(target) }
+                                        ignoringFailure { exoPlayer.seekTo(target) }
                                         currentPositionMs = target
                                     }
                                 },
@@ -1920,7 +1920,7 @@ fun VideoPlayerView(
                                     },
                                     onValueChangeFinished = {
                                         val target = scrubPositionMs.toLong()
-                                        runCatching { exoPlayer.seekTo(target) }
+                                        ignoringFailure { exoPlayer.seekTo(target) }
                                         currentPositionMs = target
                                         isUserScrubbing = false
                                     },
@@ -1949,7 +1949,7 @@ fun VideoPlayerView(
                                 Surface(
                                     onClick = {
                                         controlsInteractionTick++
-                                        runCatching { exoPlayer.seekToDefaultPosition() }
+                                        ignoringFailure { exoPlayer.seekToDefaultPosition() }
                                         playerFlashMessage = "Synced to Live"
                                     },
                                     shape = RoundedCornerShape(8.dp),
@@ -3113,7 +3113,7 @@ fun VideoPlayerView(
                                             selected = option.isSelected,
                                             role = Role.RadioButton,
                                         ) {
-                                            runCatching {
+                                            ignoringFailure {
                                                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                                                     .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                                                     .setOverrideForType(
@@ -3272,4 +3272,16 @@ private fun createUniversalMediaItem(url: String, fallbackMode: Int = 0): MediaI
         }
     }
     return builder.build()
+}
+
+/**
+ * Runs [block] and ignores any failure, like a `runCatching` call that discards its [Result].
+ * Used for best-effort player and audio calls where a failure must not stop playback.
+ */
+private inline fun ignoringFailure(block: () -> Unit) {
+    try {
+        block()
+    } catch (t: Throwable) {
+        Log.w("VideoPlayerView", "Ignored recoverable failure: ${t.message}")
+    }
 }

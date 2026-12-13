@@ -14,7 +14,6 @@ import com.example.data.model.ChannelGenre
 import com.example.data.model.OfflineMedia
 import com.example.data.model.UserProfile
 import com.example.data.model.isOfflineMetadata
-import com.example.data.model.matchesSearchQuery
 import com.example.data.repository.PlaylistRepository
 import com.example.data.repository.ProfileRepository
 import com.example.data.repository.HistoryAndOfflineRepository
@@ -41,11 +40,11 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import com.example.data.model.SearchQueryHelper
 import kotlinx.coroutines.flow.flowOf
 import java.net.InetAddress
 import java.net.URI
+import kotlin.time.Duration.Companion.milliseconds
 
 enum class ScreenTab {
     HOME,
@@ -152,7 +151,7 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Retries the install, for example after the user allowed installs in Settings. */
+    /** Tries to install the update again, for example after the user allowed it in Settings. */
     fun installDownloadedUpdate() {
         val state = appDownloadState.value
         val file = pendingUpdateFile
@@ -167,10 +166,6 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         val started = com.example.ui.util.ApkInstaller.installApk(app, file)
         if (!started) com.example.ui.util.ApkInstaller.openAppSettings(app)
-    }
-
-    fun resetUpdateDownloadState() {
-        appUpdateRepo.resetDownloadState()
     }
 
     // Cached SharedPreferences instance to eliminate repeated Context reflection & disk lookups
@@ -557,7 +552,7 @@ class TVViewModel(private val app: Application) : AndroidViewModel(app) {
         if (query.isBlank()) {
             flowOf(query)
         } else {
-            flowOf(query).debounce(120L)
+            flowOf(query).debounce(120.milliseconds)
         }
     }
 
